@@ -25,6 +25,23 @@ if [[ -d "$APP_SRC" ]]; then
     sleep 0.3
     rm -rf /Applications/mcx.app
     ditto "$APP_SRC" /Applications/mcx.app
-    open /Applications/mcx.app
-    echo "Installed and launched /Applications/mcx.app (v${FULL_VER})"
+    xattr -cr /Applications/mcx.app
+    codesign --force --deep --sign - /Applications/mcx.app
+
+    mkdir -p "$ROOT_DIR/build"
+    DMG_PATH="$ROOT_DIR/build/mcx-${FULL_VER}-macOS.dmg"
+    DMG_STAGE="$(mktemp -d /tmp/mcx_dmg.XXXXXX)"
+    trap 'rm -rf "$DMG_STAGE"' EXIT
+    ditto /Applications/mcx.app "$DMG_STAGE/mcx.app"
+    ln -s /Applications "$DMG_STAGE/Applications"
+    rm -f "$DMG_PATH"
+    hdiutil create -volname "mcx ${FULL_VER}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
+    echo "==> Built DMG: $DMG_PATH"
+
+    if [[ "${MCX_NO_LAUNCH:-0}" != "1" ]]; then
+        open /Applications/mcx.app
+        echo "Installed and launched /Applications/mcx.app (v${FULL_VER})"
+    else
+        echo "Installed /Applications/mcx.app (v${FULL_VER})"
+    fi
 fi
