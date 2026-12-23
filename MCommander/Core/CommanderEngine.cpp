@@ -639,6 +639,27 @@ void CommanderEngine::loadRemoteDirectory(PaneSide side, uint64_t tabID, const R
     }
     bool hidden = showHiddenFiles;
     spawnWorker([this, side, tabID, conn, hidden, selectAfterPath = std::move(selectAfterPath)]() {
+        if (conn.scheme == "smb" && !conn.remotePath.empty() && conn.remotePath != "/") {
+            std::string localMountPath, err;
+            if (ToolsService::mountSmbShareSync(conn, localMountPath, err)) {
+                postMain([this, side, localMountPath]() {
+                    navigate(localMountPath, side, true);
+                });
+            } else {
+                postMain([this, side, tabID, err = std::move(err)]() {
+                    for (auto& t : pane(side).tabs) {
+                        if (t.id == tabID) {
+                            t.isLoading = false;
+                            t.errorMessage = err;
+                            break;
+                        }
+                    }
+                    errorAlertMessage = err;
+                });
+            }
+            return;
+        }
+
         std::string err;
         auto items = ToolsService::listRemoteDirectorySync(conn, hidden, err);
         postMain([this, side, tabID, conn, items = std::move(items), err = std::move(err), selectAfterPath]() mutable {
@@ -1383,6 +1404,23 @@ void CommanderEngine::createLink() {
 
 void CommanderEngine::runQuickCommandInActiveDir(const std::string& cmd, const std::string& title) {
     dialog.kind = DialogKind::None;
+    if (cmd.rfind("get ", 0) == 0 && activePane().activeTab().isRemote() &&
+        activePane().activeTab().remote->scheme == "tftp") {
+        std::string fileName = cmd.substr(4);
+        while (!fileName.empty() && std::isspace(static_cast<unsigned char>(fileName.front()))) fileName.erase(fileName.begin());
+        if (!fileName.empty()) {
+            RemoteConnection conn = *activePane().activeTab().remote;
+            std::string remoteFile = (conn.remotePath == "/" ? "" : conn.remotePath) + "/" + fileName;
+            FileItem fi;
+            fi.name = fs::path(fileName).filename().string();
+            fi.path = remoteFile;
+            fi.isDirectory = false;
+            commandInput.clear();
+            startRemoteTransfer(conn, std::nullopt, {fi}, inactivePane().activeTab().currentPath, false);
+            return;
+        }
+    }
+
     std::string cwd = activePane().activeTab().currentPath;
     isRunningCommand = true;
     isCommandOutputVisible = true;
@@ -1961,7 +1999,9 @@ void CommanderEngine::runCommandInput() {
         while (!arg.empty() && std::isspace(static_cast<unsigned char>(arg.front()))) arg.erase(arg.begin());
         if (arg == "~") arg = platform::homeDirectory();
         else if (arg.rfind("~/", 0) == 0) arg = platform::homeDirectory() + arg.substr(1);
-        else if (arg.rfind("sh://", 0) == 0 || arg.rfind("ssh://", 0) == 0 || arg.rfind("sftp://", 0) == 0) {
+        else if (arg.rfind("sh://", 0) == 0 || arg.rfind("ssh://", 0) == 0 ||
+                 arg.rfind("sftp://", 0) == 0 || arg.rfind("ftp://", 0) == 0 ||
+                 arg.rfind("tftp://", 0) == 0 || arg.rfind("smb://", 0) == 0) {
             // Keep remote URI untouched
         }
         else if (!arg.empty() && arg.front() != '/') {
@@ -1970,6 +2010,23 @@ void CommanderEngine::runCommandInput() {
         commandInput.clear();
         navigate(arg);
         return;
+    }
+
+    if (cmd.rfind("get ", 0) == 0 && activePane().activeTab().isRemote() &&
+        activePane().activeTab().remote->scheme == "tftp") {
+        std::string fileName = cmd.substr(4);
+        while (!fileName.empty() && std::isspace(static_cast<unsigned char>(fileName.front()))) fileName.erase(fileName.begin());
+        if (!fileName.empty()) {
+            RemoteConnection conn = *activePane().activeTab().remote;
+            std::string remoteFile = (conn.remotePath == "/" ? "" : conn.remotePath) + "/" + fileName;
+            FileItem fi;
+            fi.name = fs::path(fileName).filename().string();
+            fi.path = remoteFile;
+            fi.isDirectory = false;
+            commandInput.clear();
+            startRemoteTransfer(conn, std::nullopt, {fi}, inactivePane().activeTab().currentPath, false);
+            return;
+        }
     }
 
     std::string cwd = activePane().activeTab().currentPath;

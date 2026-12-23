@@ -139,6 +139,12 @@ public:
         const std::vector<bool>& isDirectoryFlags,
         std::string& errorOut
     );
+
+    static bool mountSmbShareSync(
+        const RemoteConnection& conn,
+        std::string& localPathOut,
+        std::string& errorOut
+    );
 };
 
 } // namespace mc

@@ -130,17 +130,24 @@ struct UserMenuItem {
 };
 
 struct RemoteConnection {
-    std::string scheme = "sftp"; // "sftp" or "sh"
+    std::string scheme = "sftp"; // "sftp", "sh", "ftp", "tftp", "smb"
     std::string user;
+    std::string password;
     std::string host;
     int port = 22;
     std::string remotePath = "/";
 
     bool isValid() const { return !host.empty(); }
     std::string targetSpec() const { return user.empty() ? host : (user + "@" + host); }
+    int defaultPortForScheme() const {
+        if (scheme == "ftp") return 21;
+        if (scheme == "tftp") return 69;
+        if (scheme == "smb") return 445;
+        return 22;
+    }
     std::string uri() const {
         std::string out = scheme + "://" + targetSpec();
-        if (port != 22 && port > 0) out += ":" + std::to_string(port);
+        if (port != defaultPortForScheme() && port > 0) out += ":" + std::to_string(port);
         if (remotePath.empty() || remotePath.front() != '/') out += "/";
         out += remotePath;
         return out;

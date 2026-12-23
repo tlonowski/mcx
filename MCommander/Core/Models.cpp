@@ -70,7 +70,8 @@ std::string formatTimestamp(std::time_t t) {
 bool FileItem::isArchive() const {
     if (isNavigableDirectory()) return false;
     static const std::unordered_set<std::string> archExts = {
-        "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "7z", "rar"
+        "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "7z", "rar",
+        "lha", "lzh", "adf", "adz"
     };
     return archExts.contains(toLowerASCII(fileExtension));
 }
@@ -135,9 +136,13 @@ bool parseRemoteUri(const std::string& input, RemoteConnection& out) {
 
     std::string scheme;
     size_t pos = 0;
-    if (s.rfind("sftp://", 0) == 0) { scheme = "sftp"; pos = 7; }
-    else if (s.rfind("ssh://", 0) == 0) { scheme = "sh"; pos = 6; }
-    else if (s.rfind("sh://", 0) == 0) { scheme = "sh"; pos = 5; }
+    int defPort = 22;
+    if (s.rfind("sftp://", 0) == 0) { scheme = "sftp"; pos = 7; defPort = 22; }
+    else if (s.rfind("ssh://", 0) == 0) { scheme = "sh"; pos = 6; defPort = 22; }
+    else if (s.rfind("sh://", 0) == 0) { scheme = "sh"; pos = 5; defPort = 22; }
+    else if (s.rfind("ftp://", 0) == 0) { scheme = "ftp"; pos = 6; defPort = 21; }
+    else if (s.rfind("tftp://", 0) == 0) { scheme = "tftp"; pos = 7; defPort = 69; }
+    else if (s.rfind("smb://", 0) == 0) { scheme = "smb"; pos = 6; defPort = 445; }
     else return false;
 
     std::string rest = s.substr(pos);
@@ -153,15 +158,23 @@ bool parseRemoteUri(const std::string& input, RemoteConnection& out) {
     }
 
     std::string user;
+    std::string password;
     std::string hostPort = authority;
     auto atPos = authority.rfind('@');
     if (atPos != std::string::npos) {
-        user = authority.substr(0, atPos);
+        std::string userPass = authority.substr(0, atPos);
+        auto passColon = userPass.find(':');
+        if (passColon != std::string::npos) {
+            user = userPass.substr(0, passColon);
+            password = userPass.substr(passColon + 1);
+        } else {
+            user = userPass;
+        }
         hostPort = authority.substr(atPos + 1);
     }
 
     std::string host = hostPort;
-    int port = 22;
+    int port = defPort;
     auto colonPos = hostPort.rfind(':');
     if (colonPos != std::string::npos && colonPos + 1 < hostPort.size()) {
         std::string portStr = hostPort.substr(colonPos + 1);
@@ -175,8 +188,9 @@ bool parseRemoteUri(const std::string& input, RemoteConnection& out) {
     if (host.empty()) return false;
     out.scheme = scheme;
     out.user = user;
+    out.password = password;
     out.host = host;
-    out.port = (port > 0 && port <= 65535) ? port : 22;
+    out.port = (port > 0 && port <= 65535) ? port : defPort;
     out.remotePath = path;
     return true;
 }

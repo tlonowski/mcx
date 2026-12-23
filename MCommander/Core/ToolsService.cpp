@@ -1,4 +1,5 @@
 #include "ToolsService.hpp"
+#include "AmigaAdf.hpp"
 #include "../Platform/MacBridge.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
@@ -780,6 +781,9 @@ std::string ToolsService::listArchiveContentsSync(
     const std::string& archivePath,
     const std::string& password
 ) {
+    if (AmigaAdf::isAdfOrAdzPath(archivePath)) {
+        return AmigaAdf::describeDiskSync(archivePath);
+    }
     std::string bin7z = find7zBinary();
     if (!bin7z.empty()) {
         std::string cmd = shellQuote(bin7z) + " l -p" + shellQuote(password) + " " + shellQuote(archivePath);
@@ -795,6 +799,9 @@ std::vector<FileItem> ToolsService::listArchiveEntriesSync(
     const std::string& password,
     std::string& errorOut
 ) {
+    if (AmigaAdf::isAdfOrAdzPath(archivePath)) {
+        return AmigaAdf::listEntriesSync(archivePath, archiveSubdir, errorOut);
+    }
     std::vector<FileItem> items;
     std::string bin7z = find7zBinary();
     if (bin7z.empty()) {
@@ -917,6 +924,9 @@ bool ToolsService::extractArchiveEntriesSync(
     const std::string& password,
     std::string& errorOut
 ) {
+    if (AmigaAdf::isAdfOrAdzPath(archivePath)) {
+        return AmigaAdf::extractEntriesSync(archivePath, internalPaths, destinationDirectory, errorOut);
+    }
     std::string bin7z = find7zBinary();
     if (bin7z.empty()) {
         errorOut = "Brak 7zz (/opt/homebrew/bin/7zz).";
@@ -1179,6 +1189,95 @@ std::optional<std::time_t> parseLsDate(const std::string& mon, const std::string
 
 } // namespace
 
+namespace {
+
+std::string buildCurlBaseUrl(const RemoteConnection& conn, const std::string& path) {
+    std::string p = path;
+    if (p.empty() || p.front() != '/') p = "/" + p;
+    std::string url = conn.scheme + "://" + conn.host;
+    if (conn.port > 0 && conn.port != conn.defaultPortForScheme()) {
+        url += ":" + std::to_string(conn.port);
+    }
+    url += p;
+    return url;
+}
+
+std::string buildCurlAuthFlags(const RemoteConnection& conn) {
+    if (conn.user.empty()) return "";
+    std::string cred = conn.user + ":" + conn.password;
+    return " -u " + shellQuote(cred);
+}
+
+void appendLsLineItem(
+    const std::string& line,
+    const std::string& remoteDir,
+    const std::string& protoLabel,
+    bool includeHidden,
+    std::vector<FileItem>& items
+) {
+    if (line.empty()) return;
+    if (line.rfind("sftp>", 0) == 0 || line.rfind("total ", 0) == 0) return;
+
+    char first = line[0];
+    if (first != '-' && first != 'd' && first != 'l' && first != 'b' && first != 'c' && first != 'p' && first != 's') {
+        return;
+    }
+    if (line.size() < 10) return;
+
+    std::vector<std::string> tokens;
+    size_t i = 0;
+    while (i < line.size() && tokens.size() < 8) {
+        while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
+        if (i >= line.size()) break;
+        size_t start = i;
+        while (i < line.size() && !std::isspace(static_cast<unsigned char>(line[i]))) ++i;
+        tokens.push_back(line.substr(start, i - start));
+    }
+    if (tokens.size() < 8) return;
+    while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
+    if (i >= line.size()) return;
+
+    std::string name = line.substr(i);
+    bool isSym = (first == 'l');
+    if (isSym) {
+        auto arrow = name.find(" -> ");
+        if (arrow != std::string::npos) name = name.substr(0, arrow);
+    }
+    if (name == "." || name == ".." || name.empty()) return;
+    if (!includeHidden && name.front() == '.') return;
+
+    bool isDir = (first == 'd');
+    int64_t sz = 0;
+    try { sz = std::stoll(tokens[4]); } catch (...) { sz = 0; }
+
+    FileItem item;
+    item.name = name;
+    item.path = joinRemotePath(remoteDir, name);
+    item.isDirectory = isDir;
+    item.posixPermissions = tokens[0];
+    item.modificationTime = parseLsDate(tokens[5], tokens[6], tokens[7]);
+
+    if (isDir) {
+        item.displayStem = name;
+        item.typeDescription = "Folder (" + protoLabel + ")";
+    } else {
+        item.size = sz;
+        auto dot = name.rfind('.');
+        if (dot != std::string::npos && dot > 0 && dot + 1 < name.size()) {
+            item.displayStem = name.substr(0, dot);
+            item.fileExtension = name.substr(dot + 1);
+        } else {
+            item.displayStem = name;
+        }
+        item.typeDescription = item.fileExtension.empty()
+            ? ("Plik (" + protoLabel + ")")
+            : (toLowerASCII(item.fileExtension) + " (" + protoLabel + ")");
+    }
+    items.push_back(std::move(item));
+}
+
+} // namespace
+
 std::vector<FileItem> ToolsService::listRemoteDirectorySync(
     const RemoteConnection& conn,
     bool includeHidden,
@@ -1186,84 +1285,96 @@ std::vector<FileItem> ToolsService::listRemoteDirectorySync(
 ) {
     std::vector<FileItem> items;
     std::string remoteDir = conn.remotePath.empty() ? "/" : conn.remotePath;
-    std::string batch = "ls -la " + sftpQuote(remoteDir) + "\n";
-
-    std::string out;
-    if (!runSftpBatchSync(conn, batch, out, errorOut)) {
-        return items;
-    }
 
     FileItem up;
     up.path = "__MC_PARENT_ENTRY__";
     up.name = "..";
     up.displayStem = "..";
     up.posixPermissions = "drwxr-xr-x";
-    up.typeDescription = (remoteDir == "/") ? "Rozłącz SFTP" : "Katalog nadrzędny";
+    up.typeDescription = (remoteDir == "/") ? ("Rozłącz " + conn.scheme) : "Katalog nadrzędny";
     up.isParentEntry = true;
     up.isDirectory = true;
-    items.push_back(std::move(up));
 
+    if (conn.scheme == "tftp") {
+        items.push_back(std::move(up));
+        FileItem hint;
+        hint.path = "__MC_TFTP_HINT__";
+        hint.name = "[TFTP nie listuje katalogów: użyj F5 aby wysłać lub 'get plik' poniżej]";
+        hint.displayStem = hint.name;
+        hint.typeDescription = "Informacja TFTP";
+        items.push_back(std::move(hint));
+        return items;
+    }
+
+    if (conn.scheme == "smb") {
+        std::string target = "//";
+        if (!conn.user.empty()) {
+            target += conn.user;
+            if (!conn.password.empty()) target += ":" + conn.password;
+            target += "@";
+        }
+        target += conn.host;
+        std::string cmd = "/usr/bin/smbutil view";
+        if (conn.password.empty()) cmd += " -N";
+        cmd += " " + shellQuote(target);
+        auto res = runShellCommandSync(cmd, "/tmp");
+        if (res.exitCode != 0) {
+            errorOut = res.output.empty() ? ("Błąd SMB: " + conn.host) : res.output;
+            return items;
+        }
+        items.push_back(std::move(up));
+        std::istringstream iss(res.output);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (line.find("Disk") == std::string::npos) continue;
+            std::istringstream ls(line);
+            std::string shareName, typeStr;
+            ls >> shareName >> typeStr;
+            if (shareName.empty() || typeStr != "Disk" || shareName.back() == '$') continue;
+            FileItem sh;
+            sh.name = shareName;
+            sh.displayStem = shareName;
+            sh.path = "/" + shareName;
+            sh.isDirectory = true;
+            sh.posixPermissions = "drwxr-xr-x";
+            sh.typeDescription = "Udział SMB";
+            items.push_back(std::move(sh));
+        }
+        return items;
+    }
+
+    if (conn.scheme == "ftp") {
+        std::string dirUrl = buildCurlBaseUrl(conn, remoteDir);
+        if (dirUrl.back() != '/') dirUrl.push_back('/');
+        std::string cmd = "/usr/bin/curl -sS --connect-timeout 8" + buildCurlAuthFlags(conn) + " " + shellQuote(dirUrl);
+        auto res = runShellCommandSync(cmd, "/tmp");
+        if (res.exitCode != 0) {
+            errorOut = res.output.empty() ? ("Błąd FTP: " + conn.host) : res.output;
+            return items;
+        }
+        items.push_back(std::move(up));
+        std::istringstream iss(res.output);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            appendLsLineItem(line, remoteDir, "FTP", includeHidden, items);
+        }
+        return items;
+    }
+
+    // SFTP / SSH
+    std::string batch = "ls -la " + sftpQuote(remoteDir) + "\n";
+    std::string out;
+    if (!runSftpBatchSync(conn, batch, out, errorOut)) {
+        return items;
+    }
+
+    items.push_back(std::move(up));
     std::istringstream iss(out);
     std::string line;
     while (std::getline(iss, line)) {
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty()) continue;
-        if (line.rfind("sftp>", 0) == 0 || line.rfind("total ", 0) == 0) continue;
-
-        char first = line[0];
-        if (first != '-' && first != 'd' && first != 'l' && first != 'b' && first != 'c' && first != 'p' && first != 's') {
-            continue;
-        }
-        if (line.size() < 10) continue;
-
-        std::vector<std::string> tokens;
-        size_t i = 0;
-        while (i < line.size() && tokens.size() < 8) {
-            while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
-            if (i >= line.size()) break;
-            size_t start = i;
-            while (i < line.size() && !std::isspace(static_cast<unsigned char>(line[i]))) ++i;
-            tokens.push_back(line.substr(start, i - start));
-        }
-        if (tokens.size() < 8) continue;
-        while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) ++i;
-        if (i >= line.size()) continue;
-
-        std::string name = line.substr(i);
-        bool isSym = (first == 'l');
-        if (isSym) {
-            auto arrow = name.find(" -> ");
-            if (arrow != std::string::npos) name = name.substr(0, arrow);
-        }
-        if (name == "." || name == ".." || name.empty()) continue;
-        if (!includeHidden && name.front() == '.') continue;
-
-        bool isDir = (first == 'd');
-        int64_t sz = 0;
-        try { sz = std::stoll(tokens[4]); } catch (...) { sz = 0; }
-
-        FileItem item;
-        item.name = name;
-        item.path = joinRemotePath(remoteDir, name);
-        item.isDirectory = isDir;
-        item.posixPermissions = tokens[0];
-        item.modificationTime = parseLsDate(tokens[5], tokens[6], tokens[7]);
-
-        if (isDir) {
-            item.displayStem = name;
-            item.typeDescription = "Folder (SFTP)";
-        } else {
-            item.size = sz;
-            auto dot = name.rfind('.');
-            if (dot != std::string::npos && dot > 0 && dot + 1 < name.size()) {
-                item.displayStem = name.substr(0, dot);
-                item.fileExtension = name.substr(dot + 1);
-            } else {
-                item.displayStem = name;
-            }
-            item.typeDescription = item.fileExtension.empty() ? "Plik (SFTP)" : (toLowerASCII(item.fileExtension) + " (SFTP)");
-        }
-        items.push_back(std::move(item));
+        appendLsLineItem(line, remoteDir, "SFTP", includeHidden, items);
     }
     return items;
 }
@@ -1276,6 +1387,27 @@ bool ToolsService::downloadFromRemoteSync(
     std::string& errorOut
 ) {
     if (remotePaths.empty()) return true;
+
+    if (conn.scheme == "ftp" || conn.scheme == "tftp") {
+        for (size_t i = 0; i < remotePaths.size(); ++i) {
+            bool isDir = (i < isDirectoryFlags.size()) ? isDirectoryFlags[i] : false;
+            if (isDir) {
+                errorOut = "Rekurencyjne pobieranie całych folderów przez " + conn.scheme + " nie jest wspierane — zaznacz pliki.";
+                return false;
+            }
+            std::string url = buildCurlBaseUrl(conn, remotePaths[i]);
+            std::string destFile = (fs::path(localDestDir) / fs::path(remotePaths[i]).filename()).string();
+            std::string cmd = "/usr/bin/curl -sS --connect-timeout 10" + buildCurlAuthFlags(conn) +
+                              " -o " + shellQuote(destFile) + " " + shellQuote(url);
+            auto res = runShellCommandSync(cmd, localDestDir);
+            if (res.exitCode != 0) {
+                errorOut = res.output.empty() ? ("Błąd pobierania " + conn.scheme) : res.output;
+                return false;
+            }
+        }
+        return true;
+    }
+
     std::string batch = "lcd " + sftpQuote(localDestDir) + "\n";
     for (size_t i = 0; i < remotePaths.size(); ++i) {
         bool isDir = (i < isDirectoryFlags.size()) ? isDirectoryFlags[i] : false;
@@ -1293,8 +1425,28 @@ bool ToolsService::uploadToRemoteSync(
 ) {
     if (localPaths.empty()) return true;
     std::string dest = remoteDestDir.empty() ? "/" : remoteDestDir;
-    std::string batch = "cd " + sftpQuote(dest) + "\n";
     std::error_code ec;
+
+    if (conn.scheme == "ftp" || conn.scheme == "tftp") {
+        for (const auto& lp : localPaths) {
+            if (fs::is_directory(lp, ec)) {
+                errorOut = "Wysyłanie całych folderów przez " + conn.scheme + " nie jest wspierane — wyślij pliki.";
+                return false;
+            }
+            std::string remoteTarget = joinRemotePath(dest, fs::path(lp).filename().string());
+            std::string url = buildCurlBaseUrl(conn, remoteTarget);
+            std::string cmd = "/usr/bin/curl -sS --connect-timeout 10" + buildCurlAuthFlags(conn) +
+                              " -T " + shellQuote(lp) + " " + shellQuote(url);
+            auto res = runShellCommandSync(cmd, "/tmp");
+            if (res.exitCode != 0) {
+                errorOut = res.output.empty() ? ("Błąd wysyłania " + conn.scheme) : res.output;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::string batch = "cd " + sftpQuote(dest) + "\n";
     for (const auto& lp : localPaths) {
         bool isDir = fs::is_directory(lp, ec);
         batch += std::string(isDir ? "put -r " : "put ") + sftpQuote(lp) + "\n";
@@ -1309,6 +1461,18 @@ bool ToolsService::createRemoteDirectorySync(
     std::string& errorOut
 ) {
     std::string fullPath = joinRemotePath(conn.remotePath, dirName);
+    if (conn.scheme == "ftp") {
+        std::string url = buildCurlBaseUrl(conn, "/");
+        std::string cmd = "/usr/bin/curl -sS" + buildCurlAuthFlags(conn) +
+                          " -Q " + shellQuote("MKD " + fullPath) + " " + shellQuote(url);
+        auto res = runShellCommandSync(cmd, "/tmp");
+        if (res.exitCode != 0) { errorOut = res.output; return false; }
+        return true;
+    }
+    if (conn.scheme != "sftp" && conn.scheme != "sh") {
+        errorOut = "Operacja mkdir nie jest obsługiwana dla " + conn.scheme;
+        return false;
+    }
     std::string batch = "mkdir " + sftpQuote(fullPath) + "\n";
     std::string out;
     return runSftpBatchSync(conn, batch, out, errorOut);
@@ -1322,6 +1486,19 @@ bool ToolsService::renameRemoteItemSync(
 ) {
     std::string parent = fs::path(oldRemotePath).parent_path().string();
     std::string newPath = joinRemotePath(parent.empty() ? "/" : parent, newName);
+    if (conn.scheme == "ftp") {
+        std::string url = buildCurlBaseUrl(conn, "/");
+        std::string cmd = "/usr/bin/curl -sS" + buildCurlAuthFlags(conn) +
+                          " -Q " + shellQuote("RNFR " + oldRemotePath) +
+                          " -Q " + shellQuote("RNTO " + newPath) + " " + shellQuote(url);
+        auto res = runShellCommandSync(cmd, "/tmp");
+        if (res.exitCode != 0) { errorOut = res.output; return false; }
+        return true;
+    }
+    if (conn.scheme != "sftp" && conn.scheme != "sh") {
+        errorOut = "Zmiana nazwy nie jest obsługiwana dla " + conn.scheme;
+        return false;
+    }
     std::string batch = "rename " + sftpQuote(oldRemotePath) + " " + sftpQuote(newPath) + "\n";
     std::string out;
     return runSftpBatchSync(conn, batch, out, errorOut);
@@ -1334,6 +1511,22 @@ bool ToolsService::deleteRemoteItemsSync(
     std::string& errorOut
 ) {
     if (remotePaths.empty()) return true;
+    if (conn.scheme == "ftp") {
+        std::string url = buildCurlBaseUrl(conn, "/");
+        std::string cmd = "/usr/bin/curl -sS" + buildCurlAuthFlags(conn);
+        for (size_t i = 0; i < remotePaths.size(); ++i) {
+            bool isDir = (i < isDirectoryFlags.size()) ? isDirectoryFlags[i] : false;
+            cmd += " -Q " + shellQuote(std::string(isDir ? "RMD " : "DELE ") + remotePaths[i]);
+        }
+        cmd += " " + shellQuote(url);
+        auto res = runShellCommandSync(cmd, "/tmp");
+        if (res.exitCode != 0) { errorOut = res.output; return false; }
+        return true;
+    }
+    if (conn.scheme != "sftp" && conn.scheme != "sh") {
+        errorOut = "Usuwanie nie jest obsługiwane dla " + conn.scheme;
+        return false;
+    }
     std::string batch;
     for (size_t i = 0; i < remotePaths.size(); ++i) {
         bool isDir = (i < isDirectoryFlags.size()) ? isDirectoryFlags[i] : false;
@@ -1341,6 +1534,49 @@ bool ToolsService::deleteRemoteItemsSync(
     }
     std::string out;
     return runSftpBatchSync(conn, batch, out, errorOut);
+}
+
+bool ToolsService::mountSmbShareSync(
+    const RemoteConnection& conn,
+    std::string& localPathOut,
+    std::string& errorOut
+) {
+    std::string clean = conn.remotePath;
+    while (!clean.empty() && clean.front() == '/') clean.erase(clean.begin());
+    if (clean.empty()) {
+        errorOut = "Nie podano nazwy udziału SMB.";
+        return false;
+    }
+    auto slash = clean.find('/');
+    std::string share = (slash == std::string::npos) ? clean : clean.substr(0, slash);
+    std::string sub = (slash == std::string::npos) ? "" : clean.substr(slash);
+
+    std::string mountBase = platform::homeDirectory() + "/Library/Caches/mcx/smb/" + conn.host + "_" + share;
+    std::error_code ec;
+    fs::create_directories(mountBase, ec);
+
+    // Check if already mounted via statfs/mount check
+    auto chk = runShellCommandSync("/sbin/mount | /usr/bin/grep -F " + shellQuote(mountBase), "/tmp");
+    if (chk.exitCode != 0) {
+        std::string unc = "//";
+        if (!conn.user.empty()) {
+            unc += conn.user;
+            if (!conn.password.empty()) unc += ":" + conn.password;
+            unc += "@";
+        } else {
+            unc += "guest@";
+        }
+        unc += conn.host + "/" + share;
+        std::string cmd = "/sbin/mount_smbfs -N " + shellQuote(unc) + " " + shellQuote(mountBase);
+        auto res = runShellCommandSync(cmd, "/tmp");
+        if (res.exitCode != 0) {
+            errorOut = res.output.empty() ? ("Nie udało się zamontować udziału SMB: " + share) : res.output;
+            return false;
+        }
+    }
+
+    localPathOut = mountBase + sub;
+    return true;
 }
 
 } // namespace mc
