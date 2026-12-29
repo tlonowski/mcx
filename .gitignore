@@ -12,3 +12,4 @@ xcuserdata/
 # Agent / local
 .agents/
 .gemini/
+.venv/
