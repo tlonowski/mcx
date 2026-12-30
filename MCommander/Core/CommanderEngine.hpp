@@ -83,6 +83,10 @@ struct DialogState {
     std::string conflictSourcePath;
     std::string conflictDestPath;
     std::vector<std::string> conflictRemainingPaths;
+    bool isRenameConflict = false;
+    PaneSide renameSide = PaneSide::Left;
+    std::string renameNewName;
+    FileItem renameTargetItem;
 
     // Multi-rename
     MultiRenameConfig multiRenameConfig;

@@ -1375,6 +1375,30 @@ void CommanderEngine::renameItem(const FileItem& item, const std::string& newNam
         return;
     }
 
+    fs::path src(item.path);
+    std::string trimmed = newName;
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front()))) trimmed.erase(trimmed.begin());
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) trimmed.pop_back();
+    if (!trimmed.empty()) {
+        fs::path dst = src.parent_path() / trimmed;
+        std::error_code ec;
+        bool exists = fs::exists(dst, ec);
+        bool same = exists ? fs::equivalent(src, dst, ec) : false;
+        if (exists && !same) {
+            dialog.kind = DialogKind::Conflict;
+            dialog.isMove = true;
+            dialog.isRenameConflict = true;
+            dialog.renameSide = side;
+            dialog.renameNewName = trimmed;
+            dialog.renameTargetItem = item;
+            dialog.conflictSourcePath = item.path;
+            dialog.conflictDestPath = dst.string();
+            dialog.destinationPath = src.parent_path().string();
+            dialog.conflictRemainingPaths.clear();
+            return;
+        }
+    }
+
     std::string destPath, err;
     if (FileSystemService::renameItemSync(item.path, newName, destPath, err)) {
         dialog.kind = DialogKind::None;
@@ -1677,6 +1701,46 @@ void CommanderEngine::handleDroppedFiles(const std::vector<std::string>& paths, 
 }
 
 void CommanderEngine::resolveConflict(ConflictResolutionPolicy policy) {
+    if (dialog.isRenameConflict) {
+        FileItem item = dialog.renameTargetItem;
+        std::string newName = dialog.renameNewName;
+        std::string dstPath = dialog.conflictDestPath;
+        PaneSide side = dialog.renameSide;
+        dialog.isRenameConflict = false;
+        dialog.kind = DialogKind::None;
+
+        if (policy == ConflictResolutionPolicy::Skip) {
+            return;
+        }
+        std::error_code ec;
+        if (policy == ConflictResolutionPolicy::Overwrite) {
+            fs::remove_all(dstPath, ec);
+            if (ec) {
+                errorAlertMessage = ec.message();
+                return;
+            }
+        } else if (policy == ConflictResolutionPolicy::KeepBoth) {
+            fs::path p(dstPath);
+            std::string stem = p.stem().string();
+            std::string ext = p.extension().string();
+            int counter = 1;
+            fs::path candidate;
+            do {
+                candidate = p.parent_path() / (stem + " (" + std::to_string(counter++) + ")" + ext);
+            } while (fs::exists(candidate, ec));
+            newName = candidate.filename().string();
+        }
+        std::string outPath, err;
+        if (FileSystemService::renameItemSync(item.path, newName, outPath, err)) {
+            showToast("Zmieniono nazwę na: " + fs::path(outPath).filename().string());
+            loadDirectory(side, pane(side).activeTab().id, pane(side).activeTab().currentPath, true, outPath);
+            refreshOppositeIfSameFolder(fs::path(item.path).parent_path().string(), side);
+        } else {
+            errorAlertMessage = err;
+        }
+        return;
+    }
+
     std::string src = dialog.conflictSourcePath;
     std::string destDir = dialog.destinationPath;
     auto remaining = dialog.conflictRemainingPaths;

@@ -64,6 +64,9 @@ private:
     ULONG lastClickMicro_;
     int lastClickRow_;
     int lastClickPanel_;
+    bool escPrefix_;
+    ULONG escSec_;
+    ULONG escMicro_;
 
     tools::ViewerState viewer_;
     tools::EditorState editor_;
@@ -77,6 +80,8 @@ private:
     void DrawSyntaxLine(int cx, int cy, const char* text, int maxChars, UBYTE bg);
     void DrawBorderOnly(int cx, int cy, int cw, int ch, UBYTE borderPen);
     void DrawBox(int cx, int cy, int cw, int ch, UBYTE borderPen, UBYTE fillPen, const char* title = nullptr);
+    void DrawButton(int cx, int cy, int cw, const char* label, bool highlighted = false, bool pressed = false);
+    bool HitButton(WORD mx, WORD my, int cx, int cy, int cw) const;
 
     // Main UI rendering
     void RenderAll(AppState& app);

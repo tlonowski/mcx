@@ -511,65 +511,85 @@ void CommanderUI::handleGlobalShortcuts() {
     return;
   }
 
-  // Function keys (TC + Midnight Commander F1..F10 standard)
-  if (ImGui::IsKeyPressed(ImGuiKey_F1)) {
-    engine_.triggerF1Help();
+  // Function keys (TC + Midnight Commander F1..F10 standard, plus Esc+1..0 emulation)
+  auto dispatchFKey = [&](int fNum) {
+    switch (fNum) {
+      case 1: engine_.triggerF1Help(); break;
+      case 2:
+        if (shift) engine_.triggerRename();
+        else engine_.triggerF2UserMenu();
+        break;
+      case 3: engine_.triggerF3View(); break;
+      case 4:
+        if (shift) engine_.triggerNewFile();
+        else engine_.triggerF4Edit();
+        break;
+      case 5:
+        if (alt) engine_.triggerPackArchive();
+        else engine_.triggerF5Copy();
+        break;
+      case 6:
+        if (shift) engine_.triggerRename();
+        else engine_.triggerF6Move();
+        break;
+      case 7:
+        if (alt) engine_.triggerFindFiles();
+        else engine_.triggerF7NewFolder();
+        break;
+      case 8: engine_.triggerF8Delete(); break;
+      case 9:
+        if (alt) engine_.triggerUnpackArchive();
+        else openTopMenuNextFrame_ = true;
+        break;
+      case 10: std::exit(0); break;
+    }
+  };
+
+  if (escPrefixTime_ >= 0.0) {
+    if (ImGui::GetTime() - escPrefixTime_ <= 1.5) {
+      struct EscDigit { ImGuiKey key; ImGuiKey kp; int fNum; };
+      static constexpr EscDigit kDigits[] = {
+          {ImGuiKey_1, ImGuiKey_Keypad1, 1}, {ImGuiKey_2, ImGuiKey_Keypad2, 2},
+          {ImGuiKey_3, ImGuiKey_Keypad3, 3}, {ImGuiKey_4, ImGuiKey_Keypad4, 4},
+          {ImGuiKey_5, ImGuiKey_Keypad5, 5}, {ImGuiKey_6, ImGuiKey_Keypad6, 6},
+          {ImGuiKey_7, ImGuiKey_Keypad7, 7}, {ImGuiKey_8, ImGuiKey_Keypad8, 8},
+          {ImGuiKey_9, ImGuiKey_Keypad9, 9}, {ImGuiKey_0, ImGuiKey_Keypad0, 10},
+      };
+      for (const auto &d : kDigits) {
+        if (ImGui::IsKeyPressed(d.key) || ImGui::IsKeyPressed(d.kp)) {
+          escPrefixTime_ = -1.0;
+          dispatchFKey(d.fNum);
+          return;
+        }
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        escPrefixTime_ = -1.0;
+        return;
+      }
+    } else {
+      escPrefixTime_ = -1.0;
+    }
+  }
+
+  if (!cmd && !ctrl && !alt && ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+    escPrefixTime_ = ImGui::GetTime();
     return;
   }
-  if (ImGui::IsKeyPressed(ImGuiKey_F2)) {
-    if (shift)
-      engine_.triggerRename();
-    else
-      engine_.triggerF2UserMenu();
-    return;
-  }
-  if (ImGui::IsKeyPressed(ImGuiKey_F3)) {
-    engine_.triggerF3View();
-    return;
-  }
-  if (ImGui::IsKeyPressed(ImGuiKey_F4)) {
-    if (shift)
-      engine_.triggerNewFile();
-    else
-      engine_.triggerF4Edit();
-    return;
-  }
-  if (ImGui::IsKeyPressed(ImGuiKey_F5)) {
-    if (alt)
-      engine_.triggerPackArchive();
-    else
-      engine_.triggerF5Copy();
-    return;
-  }
-  if (ImGui::IsKeyPressed(ImGuiKey_F6)) {
-    if (shift)
-      engine_.triggerRename();
-    else
-      engine_.triggerF6Move();
-    return;
-  }
-  if (ImGui::IsKeyPressed(ImGuiKey_F7)) {
-    if (alt)
-      engine_.triggerFindFiles();
-    else
-      engine_.triggerF7NewFolder();
-    return;
-  }
+
+  if (ImGui::IsKeyPressed(ImGuiKey_F1)) { dispatchFKey(1); return; }
+  if (ImGui::IsKeyPressed(ImGuiKey_F2)) { dispatchFKey(2); return; }
+  if (ImGui::IsKeyPressed(ImGuiKey_F3)) { dispatchFKey(3); return; }
+  if (ImGui::IsKeyPressed(ImGuiKey_F4)) { dispatchFKey(4); return; }
+  if (ImGui::IsKeyPressed(ImGuiKey_F5)) { dispatchFKey(5); return; }
+  if (ImGui::IsKeyPressed(ImGuiKey_F6)) { dispatchFKey(6); return; }
+  if (ImGui::IsKeyPressed(ImGuiKey_F7)) { dispatchFKey(7); return; }
   if (ImGui::IsKeyPressed(ImGuiKey_F8) ||
       (!io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete))) {
-    engine_.triggerF8Delete();
+    dispatchFKey(8);
     return;
   }
-  if (ImGui::IsKeyPressed(ImGuiKey_F9)) {
-    if (alt)
-      engine_.triggerUnpackArchive();
-    else
-      openTopMenuNextFrame_ = true;
-    return;
-  }
-  if (ImGui::IsKeyPressed(ImGuiKey_F10)) {
-    std::exit(0);
-  }
+  if (ImGui::IsKeyPressed(ImGuiKey_F9)) { dispatchFKey(9); return; }
+  if (ImGui::IsKeyPressed(ImGuiKey_F10)) { dispatchFKey(10); return; }
 
   if (io.WantTextInput)
     return;

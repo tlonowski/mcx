@@ -29,6 +29,14 @@ bool IsRootPath(const char* path) {
     return path[len - 1] == ':';
 }
 
+bool PathExists(const char* path) {
+    if (!path || !*path) return false;
+    BPTR lock = Lock(path, ACCESS_READ);
+    if (!lock) return false;
+    UnLock(lock);
+    return true;
+}
+
 void JoinPath(const char* base, const char* name, char* out, size_t outSize) {
     if (!base || !*base) {
         SafeCopy(out, outSize, name);
@@ -84,6 +92,55 @@ void BaseName(const char* path, char* out, size_t outSize) {
 
 void DirName(const char* path, char* out, size_t outSize) {
     ParentPath(path, out, outSize);
+}
+
+void ResolveCopyMoveDest(const char* baseDir, const char* dstInput, const char* srcName,
+                         char* outDir, size_t outDirSize,
+                         char* outName, size_t outNameSize) {
+    if (!dstInput || !*dstInput) {
+        SafeCopy(outDir, outDirSize, baseDir);
+        SafeCopy(outName, outNameSize, srcName);
+        return;
+    }
+
+    size_t len = strlen(dstInput);
+    if (dstInput[len - 1] == ':' || dstInput[len - 1] == '/') {
+        if (strchr(dstInput, ':')) {
+            SafeCopy(outDir, outDirSize, dstInput);
+        } else {
+            JoinPath(baseDir, dstInput, outDir, outDirSize);
+        }
+        SafeCopy(outName, outNameSize, srcName);
+        return;
+    }
+
+    char candidate[512];
+    if (strchr(dstInput, ':')) {
+        SafeCopy(candidate, sizeof(candidate), dstInput);
+    } else {
+        JoinPath(baseDir, dstInput, candidate, sizeof(candidate));
+    }
+
+    bool isExistingDir = false;
+    BPTR lock = Lock(candidate, ACCESS_READ);
+    if (lock) {
+        struct FileInfoBlock* fib = static_cast<struct FileInfoBlock*>(AllocDosObject(DOS_FIB, nullptr));
+        if (fib) {
+            if (Examine(lock, fib) && fib->fib_DirEntryType > 0) {
+                isExistingDir = true;
+            }
+            FreeDosObject(DOS_FIB, fib);
+        }
+        UnLock(lock);
+    }
+
+    if (isExistingDir) {
+        SafeCopy(outDir, outDirSize, candidate);
+        SafeCopy(outName, outNameSize, srcName);
+    } else {
+        DirName(candidate, outDir, outDirSize);
+        BaseName(candidate, outName, outNameSize);
+    }
 }
 
 static bool HasExt(const char* name, const char* ext) {
@@ -296,6 +353,10 @@ bool ReadDirectory(PanelState& panel, char* errOut, size_t errSize) {
 
 bool CopyFile(const char* srcPath, const char* dstPath, char* errOut, size_t errSize,
               ProgressCallback cb, void* cbData) {
+    if (StrCaseCmp(srcPath, dstPath) == 0) {
+        SafeCopy(errOut, errSize, "Source and destination are identical");
+        return false;
+    }
     BPTR inFh = Open(srcPath, MODE_OLDFILE);
     if (!inFh) {
         snprintf(errOut, errSize, "Cannot open source (err %ld)", static_cast<long>(IoErr()));

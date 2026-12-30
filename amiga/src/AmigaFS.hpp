@@ -10,10 +10,14 @@ namespace fs {
 
 bool IsVolumesView(const char* path);
 bool IsRootPath(const char* path);
+bool PathExists(const char* path);
 void JoinPath(const char* base, const char* name, char* out, size_t outSize);
 void ParentPath(const char* path, char* out, size_t outSize);
 void BaseName(const char* path, char* out, size_t outSize);
 void DirName(const char* path, char* out, size_t outSize);
+void ResolveCopyMoveDest(const char* baseDir, const char* dstInput, const char* srcName,
+                         char* outDir, size_t outDirSize,
+                         char* outName, size_t outNameSize);
 
 EntryKind ClassifyEntry(const char* name, bool isDir, LONG protection);
 

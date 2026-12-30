@@ -76,7 +76,10 @@ AmigaUI::AmigaUI()
       lastClickSec_(0),
       lastClickMicro_(0),
       lastClickRow_(-1),
-      lastClickPanel_(-1) {
+      lastClickPanel_(-1),
+      escPrefix_(false),
+      escSec_(0),
+      escMicro_(0) {
     wbPens_[0] = 0; wbPens_[1] = 1; wbPens_[2] = 2; wbPens_[3] = 3;
     viewer_.Init();
     editor_.Init();
@@ -536,6 +539,43 @@ void AmigaUI::DrawBox(int cx, int cy, int cw, int ch, UBYTE borderPen, UBYTE fil
     }
 }
 
+void AmigaUI::DrawButton(int cx, int cy, int cw, const char* label, bool highlighted, bool pressed) {
+    UBYTE bg = pressed ? PEN_PANEL_INACT : (highlighted ? PEN_CURSOR : PEN_BTN);
+    UBYTE fg = pressed ? PEN_WHITE : (highlighted ? PEN_YELLOW : PEN_WHITE);
+    int len = static_cast<int>(strlen(label));
+    char buf[40];
+    int inner = Min(cw, static_cast<int>(sizeof(buf) - 1));
+    int padLeft = Max(0, (inner - len) / 2);
+    for (int i = 0; i < inner; ++i) {
+        int idx = i - padLeft;
+        buf[i] = (idx >= 0 && idx < len) ? label[idx] : ' ';
+    }
+    buf[inner] = '\0';
+    DrawTextAt(cx, cy, buf, cw, fg, bg);
+
+    int x0 = originX_ + cx * 8;
+    int y0 = originY_ + cy * charH_;
+    int x1 = originX_ + (cx + cw) * 8 - 1;
+    int y1 = originY_ + (cy + 1) * charH_ - 1;
+    UBYTE tl = MapPen(pressed ? PEN_BORDER : PEN_WHITE);
+    UBYTE br = MapPen(pressed ? PEN_WHITE : PEN_BORDER);
+
+    SetAPen(rp_, tl);
+    Move(rp_, x0, y1);
+    Draw(rp_, x0, y0);
+    Draw(rp_, x1, y0);
+    SetAPen(rp_, br);
+    Move(rp_, x1, y0 + 1);
+    Draw(rp_, x1, y1);
+    Draw(rp_, x0 + 1, y1);
+}
+
+bool AmigaUI::HitButton(WORD mx, WORD my, int cx, int cy, int cw) const {
+    int x = (mx - originX_) / 8;
+    int y = (my - originY_) / charH_;
+    return (x >= cx && x < cx + cw && y == cy);
+}
+
 void AmigaUI::RenderTopBar(const AppState& app) {
     FillRectChars(0, 0, cols_, 1, PEN_BG_BAR);
     DrawTextAt(0, 0, "  Left   File   Command   Options   Right", 42, PEN_WHITE, PEN_BG_BAR);
@@ -937,13 +977,19 @@ bool AmigaUI::TranslateKey(const struct IntuiMessage* msg, char& outChar) {
 
 bool AmigaUI::PromptInput(const char* title, const char* label, char* buf, int bufSize) {
     int bw = 60;
-    int bh = 7;
+    int bh = 8;
     int bx = (cols_ - bw) / 2;
     int by = (rows_ - bh) / 2;
 
+    int okX = bx + bw / 2 - 14;
+    int cancelX = bx + bw / 2 + 3;
+    int btnY = by + bh - 2;
+    int btnW = 11;
+
     DrawBox(bx, by, bw, bh, PEN_CYAN, PEN_POPUP, title);
     DrawTextAt(bx + 2, by + 2, label, bw - 4, PEN_WHITE, PEN_POPUP);
-    DrawTextAt(bx + 2, by + 4, "[Return] OK   [Esc] Cancel", bw - 4, PEN_MUTED, PEN_POPUP);
+    DrawButton(okX, btnY, btnW, "OK", true, false);
+    DrawButton(cancelX, btnY, btnW, "Cancel", false, false);
 
     int pos = static_cast<int>(strlen(buf));
     auto drawField = [&]() {
@@ -955,17 +1001,35 @@ bool AmigaUI::PromptInput(const char* title, const char* label, char* buf, int b
     };
     drawField();
 
+    int pressedBtn = -1;
     while (true) {
         WaitPort(window_->UserPort);
         struct IntuiMessage* msg;
         while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
             ULONG cls = msg->Class;
             UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
             char ch = 0;
             bool hasCh = (cls == IDCMP_RAWKEY) ? TranslateKey(msg, ch) : false;
             ReplyMsg(reinterpret_cast<struct Message*>(msg));
 
-            if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (HitButton(mx, my, okX, btnY, btnW)) {
+                    pressedBtn = 0;
+                    DrawButton(okX, btnY, btnW, "OK", true, true);
+                } else if (HitButton(mx, my, cancelX, btnY, btnW)) {
+                    pressedBtn = 1;
+                    DrawButton(cancelX, btnY, btnW, "Cancel", false, true);
+                }
+            } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTUP && pressedBtn >= 0) {
+                int p = pressedBtn;
+                pressedBtn = -1;
+                DrawButton(okX, btnY, btnW, "OK", true, false);
+                DrawButton(cancelX, btnY, btnW, "Cancel", false, false);
+                if (p == 0 && HitButton(mx, my, okX, btnY, btnW)) return true;
+                if (p == 1 && HitButton(mx, my, cancelX, btnY, btnW)) return false;
+            } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
                 if (code == RAW_ESC) return false;
                 if (code == RAW_RETURN || code == RAW_ENTER) return true;
                 if (code == RAW_BACKSPACE) {
@@ -987,26 +1051,50 @@ bool AmigaUI::PromptInput(const char* title, const char* label, char* buf, int b
 
 bool AmigaUI::PromptConfirm(const char* title, const char* msg1, const char* msg2) {
     int bw = 54;
-    int bh = msg2 ? 7 : 6;
+    int bh = msg2 ? 8 : 7;
     int bx = (cols_ - bw) / 2;
     int by = (rows_ - bh) / 2;
+
+    int yesX = bx + bw / 2 - 14;
+    int noX = bx + bw / 2 + 3;
+    int btnY = by + bh - 2;
+    int btnW = 11;
 
     DrawBox(bx, by, bw, bh, PEN_RED, PEN_POPUP, title);
     DrawTextAt(bx + 2, by + 2, msg1, bw - 4, PEN_WHITE, PEN_POPUP);
     if (msg2) DrawTextAt(bx + 2, by + 3, msg2, bw - 4, PEN_YELLOW, PEN_POPUP);
-    DrawTextAt(bx + 2, by + bh - 2, "[Y / Return] Yes    [N / Esc] No", bw - 4, PEN_CYAN, PEN_POPUP);
+    DrawButton(yesX, btnY, btnW, "Yes (Y)", true, false);
+    DrawButton(noX, btnY, btnW, "No (N)", false, false);
 
+    int pressedBtn = -1;
     while (true) {
         WaitPort(window_->UserPort);
         struct IntuiMessage* msg;
         while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
             ULONG cls = msg->Class;
             UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
             char ch = 0;
             bool hasCh = (cls == IDCMP_RAWKEY) ? TranslateKey(msg, ch) : false;
             ReplyMsg(reinterpret_cast<struct Message*>(msg));
 
-            if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (HitButton(mx, my, yesX, btnY, btnW)) {
+                    pressedBtn = 0;
+                    DrawButton(yesX, btnY, btnW, "Yes (Y)", true, true);
+                } else if (HitButton(mx, my, noX, btnY, btnW)) {
+                    pressedBtn = 1;
+                    DrawButton(noX, btnY, btnW, "No (N)", false, true);
+                }
+            } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTUP && pressedBtn >= 0) {
+                int p = pressedBtn;
+                pressedBtn = -1;
+                DrawButton(yesX, btnY, btnW, "Yes (Y)", true, false);
+                DrawButton(noX, btnY, btnW, "No (N)", false, false);
+                if (p == 0 && HitButton(mx, my, yesX, btnY, btnW)) return true;
+                if (p == 1 && HitButton(mx, my, noX, btnY, btnW)) return false;
+            } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
                 if (code == RAW_ESC || (hasCh && (ch == 'n' || ch == 'N'))) return false;
                 if (code == RAW_RETURN || code == RAW_ENTER || (hasCh && (ch == 'y' || ch == 'Y'))) return true;
             }
@@ -1016,24 +1104,40 @@ bool AmigaUI::PromptConfirm(const char* title, const char* msg1, const char* msg
 
 void AmigaUI::ShowMessage(const char* title, const char* msg1, const char* msg2) {
     int bw = 56;
-    int bh = msg2 ? 7 : 6;
+    int bh = msg2 ? 8 : 7;
     int bx = (cols_ - bw) / 2;
     int by = (rows_ - bh) / 2;
+
+    int okW = 10;
+    int okX = bx + (bw - okW) / 2;
+    int okY = by + bh - 2;
 
     DrawBox(bx, by, bw, bh, PEN_CYAN, PEN_POPUP, title);
     DrawTextAt(bx + 2, by + 2, msg1, bw - 4, PEN_WHITE, PEN_POPUP);
     if (msg2) DrawTextAt(bx + 2, by + 3, msg2, bw - 4, PEN_MUTED, PEN_POPUP);
-    DrawTextAt(bx + 2, by + bh - 2, "Press any key...", bw - 4, PEN_YELLOW, PEN_POPUP);
+    DrawButton(okX, okY, okW, "OK", true, false);
 
+    bool pressedOk = false;
     while (true) {
         WaitPort(window_->UserPort);
         struct IntuiMessage* msg;
         while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
             ULONG cls = msg->Class;
             UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
             ReplyMsg(reinterpret_cast<struct Message*>(msg));
             if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) return;
-            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) return;
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (HitButton(mx, my, okX, okY, okW)) {
+                    pressedOk = true;
+                    DrawButton(okX, okY, okW, "OK", true, true);
+                } else {
+                    return;
+                }
+            } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTUP && pressedOk) {
+                return;
+            }
         }
     }
 }
@@ -1061,7 +1165,17 @@ int AmigaUI::ShowMenuModal(const char* title, const char* const* items, int coun
         while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
             ULONG cls = msg->Class;
             UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
             ReplyMsg(reinterpret_cast<struct Message*>(msg));
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                int cx = (mx - originX_) / 8;
+                int cy = (my - originY_) / charH_;
+                if (cx >= bx + 1 && cx < bx + bw - 1 && cy >= by + 2 && cy < by + 2 + count) {
+                    return cy - (by + 2);
+                }
+                return -1;
+            }
             if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
                 if (code == RAW_ESC || code == RAW_F10) return -1;
                 if (code == RAW_RETURN || code == RAW_ENTER) return sel;
@@ -1580,20 +1694,27 @@ void AmigaUI::ActionCopy(AppState& app) {
         return;
     }
 
-    char dstDir[512];
-    SafeCopy(dstDir, sizeof(dstDir), inact.path);
-    if (!PromptInput("Copy (F5)", "Copy to directory:", dstDir, sizeof(dstDir))) return;
+    char dstInput[512];
+    SafeCopy(dstInput, sizeof(dstInput), inact.path);
+    if (!PromptInput("Copy (F5)", "Copy to (dir or new name):", dstInput, sizeof(dstInput))) return;
 
     int selCount = act.SelectedCount();
     char err[128] = "";
     int copied = 0;
 
-    if (selCount > 0) {
+    if (selCount > 1) {
         for (size_t i = 0; i < act.entries.Size(); ++i) {
             if (!act.entries[i].selected) continue;
-            char src[512];
+            char src[512], dstFull[512];
             fs::JoinPath(act.path, act.entries[i].name, src, sizeof(src));
-            if (!fs::CopyRecursive(src, dstDir, act.entries[i].name, err, sizeof(err), CopyProgressUI, nullptr)) {
+            fs::JoinPath(dstInput, act.entries[i].name, dstFull, sizeof(dstFull));
+            if (StrCaseCmp(src, dstFull) != 0 && fs::PathExists(dstFull)) {
+                if (!PromptConfirm("Overwrite?", "Destination already exists:", dstFull)) {
+                    act.entries[i].selected = false;
+                    continue;
+                }
+            }
+            if (!fs::CopyRecursive(src, dstInput, act.entries[i].name, err, sizeof(err), CopyProgressUI, nullptr)) {
                 ShowMessage("Copy Error", err, act.entries[i].name);
                 break;
             }
@@ -1601,13 +1722,33 @@ void AmigaUI::ActionCopy(AppState& app) {
             ++copied;
         }
     } else {
-        const FileEntry* fe = act.CurrentEntry();
+        const FileEntry* fe = nullptr;
+        size_t selIdx = 0;
+        if (selCount == 1) {
+            for (size_t i = 0; i < act.entries.Size(); ++i) {
+                if (act.entries[i].selected) {
+                    fe = &act.entries[i];
+                    selIdx = i;
+                    break;
+                }
+            }
+        } else {
+            fe = act.CurrentEntry();
+        }
         if (!fe || fe->isParent || fe->isVolume) return;
-        char src[512];
+        char src[512], outDir[512], outName[112], dstFull[512];
         fs::JoinPath(act.path, fe->name, src, sizeof(src));
-        if (!fs::CopyRecursive(src, dstDir, fe->name, err, sizeof(err), CopyProgressUI, nullptr)) {
+        fs::ResolveCopyMoveDest(act.path, dstInput, fe->name, outDir, sizeof(outDir), outName, sizeof(outName));
+        fs::JoinPath(outDir, outName, dstFull, sizeof(dstFull));
+        if (StrCaseCmp(src, dstFull) != 0 && fs::PathExists(dstFull)) {
+            if (!PromptConfirm("Overwrite?", "Destination already exists:", dstFull)) {
+                return;
+            }
+        }
+        if (!fs::CopyRecursive(src, outDir, outName, err, sizeof(err), CopyProgressUI, nullptr)) {
             ShowMessage("Copy Error", err, fe->name);
         } else {
+            if (selCount == 1) act.entries[selIdx].selected = false;
             copied = 1;
         }
     }
@@ -1615,7 +1756,8 @@ void AmigaUI::ActionCopy(AppState& app) {
     if (copied > 0) {
         snprintf(app.statusMsg, sizeof(app.statusMsg), "Copied %d item(s).", copied);
     }
-    RefreshPanel(app, 1 - app.activePanel);
+    RefreshPanel(app, 0);
+    RefreshPanel(app, 1);
 }
 
 void AmigaUI::ActionMoveOrRename(AppState& app, bool renameOnly) {
@@ -1640,8 +1782,16 @@ void AmigaUI::ActionMoveOrRename(AppState& app, bool renameOnly) {
                 }
                 return;
             }
-            char src[512];
+            char src[512], dstFull[512];
             fs::JoinPath(act.path, fe->name, src, sizeof(src));
+            fs::JoinPath(act.path, newName, dstFull, sizeof(dstFull));
+            if (StrCaseCmp(src, dstFull) != 0 && fs::PathExists(dstFull)) {
+                if (!PromptConfirm("Overwrite?", "Destination already exists:", dstFull)) return;
+                if (!fs::DeleteRecursive(dstFull, err, sizeof(err))) {
+                    ShowMessage("Rename Error", err);
+                    return;
+                }
+            }
             if (!fs::RenameItem(src, newName, err, sizeof(err))) {
                 ShowMessage("Rename Error", err);
             } else {
@@ -1656,29 +1806,61 @@ void AmigaUI::ActionMoveOrRename(AppState& app, bool renameOnly) {
         return;
     }
 
-    char dstDir[512];
-    SafeCopy(dstDir, sizeof(dstDir), inact.path);
-    if (!PromptInput("Move (F6)", "Move to directory:", dstDir, sizeof(dstDir))) return;
+    char dstInput[512];
+    SafeCopy(dstInput, sizeof(dstInput), inact.path);
+    if (!PromptInput("Move (F6)", "Move to (dir or new name):", dstInput, sizeof(dstInput))) return;
 
     char err[128] = "";
     int moved = 0;
-    if (selCount > 0) {
+    if (selCount > 1) {
         for (size_t i = 0; i < act.entries.Size(); ++i) {
             if (!act.entries[i].selected) continue;
-            char src[512];
+            char src[512], dstFull[512];
             fs::JoinPath(act.path, act.entries[i].name, src, sizeof(src));
-            if (!fs::MoveItem(src, dstDir, act.entries[i].name, err, sizeof(err))) {
+            fs::JoinPath(dstInput, act.entries[i].name, dstFull, sizeof(dstFull));
+            if (StrCaseCmp(src, dstFull) != 0 && fs::PathExists(dstFull)) {
+                if (!PromptConfirm("Overwrite?", "Destination already exists:", dstFull)) {
+                    act.entries[i].selected = false;
+                    continue;
+                }
+                if (!fs::DeleteRecursive(dstFull, err, sizeof(err))) {
+                    ShowMessage("Move Error", err, act.entries[i].name);
+                    break;
+                }
+            }
+            if (!fs::MoveItem(src, dstInput, act.entries[i].name, err, sizeof(err))) {
                 ShowMessage("Move Error", err, act.entries[i].name);
                 break;
             }
             ++moved;
         }
     } else {
-        const FileEntry* fe = act.CurrentEntry();
+        const FileEntry* fe = nullptr;
+        if (selCount == 1) {
+            for (size_t i = 0; i < act.entries.Size(); ++i) {
+                if (act.entries[i].selected) {
+                    fe = &act.entries[i];
+                    break;
+                }
+            }
+        } else {
+            fe = act.CurrentEntry();
+        }
         if (!fe || fe->isParent || fe->isVolume) return;
-        char src[512];
+        char src[512], outDir[512], outName[112], dstFull[512];
         fs::JoinPath(act.path, fe->name, src, sizeof(src));
-        if (!fs::MoveItem(src, dstDir, fe->name, err, sizeof(err))) {
+        fs::ResolveCopyMoveDest(act.path, dstInput, fe->name, outDir, sizeof(outDir), outName, sizeof(outName));
+        fs::JoinPath(outDir, outName, dstFull, sizeof(dstFull));
+        if (StrCaseCmp(src, dstFull) != 0 && fs::PathExists(dstFull)) {
+            if (!PromptConfirm("Overwrite?", "Destination already exists:", dstFull)) {
+                return;
+            }
+            if (!fs::DeleteRecursive(dstFull, err, sizeof(err))) {
+                ShowMessage("Move Error", err, fe->name);
+                return;
+            }
+        }
+        if (!fs::MoveItem(src, outDir, outName, err, sizeof(err))) {
             ShowMessage("Move Error", err, fe->name);
         } else {
             moved = 1;
@@ -2555,6 +2737,33 @@ void AmigaUI::Run(AppState& app) {
                 bool shift = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
                 PanelState& act = app.Active();
                 app.statusMsg[0] = '\0';
+
+                // Midnight Commander style Esc + digit -> F1..F10
+                if (escPrefix_) {
+                    if (code >= 0x60 && code <= 0x67) {
+                        continue; // Keep Esc prefix active while modifier is pressed
+                    }
+                    ULONG dtSec = (sec >= escSec_) ? (sec - escSec_) : 0;
+                    bool withinWindow = (dtSec < 2) &&
+                        ((dtSec == 0) || (micro <= escMicro_));
+                    escPrefix_ = false;
+                    if (withinWindow && code == RAW_ESC) {
+                        continue; // Double Esc cancels prefix
+                    }
+                    if (withinWindow && hasCh && ch >= '0' && ch <= '9') {
+                        static const UWORD kFKeys[10] = {
+                            RAW_F10, RAW_F1, RAW_F2, RAW_F3, RAW_F4,
+                            RAW_F5,  RAW_F6, RAW_F7, RAW_F8, RAW_F9
+                        };
+                        code = kFKeys[ch - '0'];
+                        hasCh = false;
+                    }
+                } else if (code == RAW_ESC && !ctrl) {
+                    escPrefix_ = true;
+                    escSec_ = sec;
+                    escMicro_ = micro;
+                    continue;
+                }
 
                 if (ctrl && hasCh) {
                     char lc = ToLowerChar(ch);
