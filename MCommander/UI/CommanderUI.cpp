@@ -332,6 +332,118 @@ void CommanderUI::handleGlobalShortcuts() {
     return;
   }
 
+  // Midnight Commander Ctrl+X prefix shortcuts
+  if (ctrlXPrefixTime_ >= 0.0) {
+    if (ImGui::GetTime() - ctrlXPrefixTime_ <= 2.0) {
+      if (ImGui::IsKeyPressed(ImGuiKey_S)) {
+        ctrlXPrefixTime_ = -1.0;
+        engine_.triggerCreateLink(false, false);
+        return;
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_L)) {
+        ctrlXPrefixTime_ = -1.0;
+        engine_.triggerCreateLink(true, false);
+        return;
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_C)) {
+        ctrlXPrefixTime_ = -1.0;
+        engine_.triggerChmod();
+        return;
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_D)) {
+        ctrlXPrefixTime_ = -1.0;
+        engine_.compareDirectories();
+        return;
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_P)) {
+        ctrlXPrefixTime_ = -1.0;
+        if (ctrl) {
+          engine_.insertTextToCommandLine(engine_.inactivePane().activeTab().currentPath);
+        } else {
+          engine_.insertTextToCommandLine(engine_.activePane().activeTab().currentPath);
+        }
+        return;
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_T)) {
+        ctrlXPrefixTime_ = -1.0;
+        engine_.insertSelectedNamesToCommandLine();
+        return;
+      }
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+        ctrlXPrefixTime_ = -1.0;
+        return;
+      }
+    } else {
+      ctrlXPrefixTime_ = -1.0;
+    }
+  }
+  if (ctrl && !cmd && !alt && ImGui::IsKeyPressed(ImGuiKey_X)) {
+    ctrlXPrefixTime_ = ImGui::GetTime();
+    engine_.showToast("Ctrl+X: S=symlink L=hardlink C=chmod D=diff P=path T=names");
+    return;
+  }
+
+  // Group selection Ctrl + + / - / * (works without numpad and even with command line)
+  if (ctrl && (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd))) {
+    engine_.triggerSelectByPattern(true);
+    return;
+  }
+  if (ctrl && (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract))) {
+    engine_.triggerSelectByPattern(false);
+    return;
+  }
+  if (ctrl && (ImGui::IsKeyPressed(ImGuiKey_KeypadMultiply) ||
+               (shift && ImGui::IsKeyPressed(ImGuiKey_8)))) {
+    engine_.activePane().activeTab().invertSelection();
+    return;
+  }
+
+  // Ctrl+T: toggle selection and move down (classic MC)
+  if (ctrl && ImGui::IsKeyPressed(ImGuiKey_T)) {
+    engine_.toggleSpaceSelection(true);
+    if (engine_.activeSide == PaneSide::Left) engine_.requestScrollToCursorLeft = true;
+    else engine_.requestScrollToCursorRight = true;
+    return;
+  }
+
+  // Alt+I: Target = Source (sync opposite pane to active)
+  if (alt && ImGui::IsKeyPressed(ImGuiKey_I)) {
+    engine_.syncOppositeToActive();
+    return;
+  }
+
+  // Alt+G / Alt+J: Jump to top / bottom of panel
+  if (alt && ImGui::IsKeyPressed(ImGuiKey_G)) {
+    engine_.activePane().activeTab().moveCursorToEdge(true, shift);
+    if (engine_.activeSide == PaneSide::Left) engine_.requestScrollToCursorLeft = true;
+    else engine_.requestScrollToCursorRight = true;
+    return;
+  }
+  if (alt && ImGui::IsKeyPressed(ImGuiKey_J)) {
+    engine_.activePane().activeTab().moveCursorToEdge(false, shift);
+    if (engine_.activeSide == PaneSide::Left) engine_.requestScrollToCursorLeft = true;
+    else engine_.requestScrollToCursorRight = true;
+    return;
+  }
+
+  // Command line history (Alt+P / Alt+N / Alt+H) & completion (Alt+Tab)
+  if (alt && ImGui::IsKeyPressed(ImGuiKey_P)) {
+    engine_.navigateCommandHistory(-1);
+    return;
+  }
+  if (alt && ImGui::IsKeyPressed(ImGuiKey_N)) {
+    engine_.navigateCommandHistory(1);
+    return;
+  }
+  if (alt && ImGui::IsKeyPressed(ImGuiKey_H)) {
+    engine_.requestCmdHistoryPopup = true;
+    return;
+  }
+  if (alt && ImGui::IsKeyPressed(ImGuiKey_Tab)) {
+    engine_.completeCommandLine();
+    return;
+  }
+
   // Midnight Commander Alt+O: Open highlighted directory in opposite panel
   if (alt && ImGui::IsKeyPressed(ImGuiKey_O)) {
     engine_.openCursorDirInOppositePane();
@@ -2193,16 +2305,46 @@ void CommanderUI::renderHotlistAndHistoryPopups() {
     ImGui::TextColored(AntigravityColors::accent, "DIRECTORY HOTLIST (⌘D)");
     ImGui::Separator();
     std::string curPath = engine_.pane(hotlistSide_).activeTab().currentPath;
+    std::string toRemoveId;
     for (const auto &fav : engine_.favorites) {
       bool isCur = (fav.path == curPath);
       std::string itemLabel = fav.title + "   [" + fav.path + "]";
       if (ImGui::MenuItem(itemLabel.c_str(), nullptr, isCur)) {
         engine_.navigate(fav.path, hotlistSide_);
       }
+      ImGui::SameLine();
+      ImGui::PushID(fav.id.c_str());
+      if (ImGui::SmallButton("×")) {
+        toRemoveId = fav.id;
+      }
+      ImGui::PopID();
+    }
+    if (!toRemoveId.empty()) {
+      engine_.removeFavorite(toRemoveId);
     }
     ImGui::Separator();
     if (ImGui::MenuItem("+ Dodaj bieżący katalog do Hotlisty")) {
       engine_.pinFolderToFavorites(curPath);
+    }
+    ImGui::EndPopup();
+  }
+
+  if (engine_.requestCmdHistoryPopup) {
+    ImGui::OpenPopup("##CmdHistoryPopup");
+    engine_.requestCmdHistoryPopup = false;
+  }
+  if (ImGui::BeginPopup("##CmdHistoryPopup")) {
+    ImGui::TextColored(AntigravityColors::accent, "HISTORIA POLECEŃ (⌥H)");
+    ImGui::Separator();
+    if (engine_.commandHistory.empty()) {
+      ImGui::TextColored(AntigravityColors::textMuted, "(Brak wykonanych poleceń)");
+    } else {
+      for (auto it = engine_.commandHistory.rbegin(); it != engine_.commandHistory.rend(); ++it) {
+        if (ImGui::MenuItem(it->c_str())) {
+          engine_.commandInput = *it;
+          focusCommandNextFrame_ = true;
+        }
+      }
     }
     ImGui::EndPopup();
   }
@@ -3025,12 +3167,69 @@ void CommanderUI::renderDialogs() {
         if (boxButton("1: Tekst", !d.viewerHexMode))
           d.viewerHexMode = false;
         ImGui::SameLine();
-        if (boxButton("3: HEX", d.viewerHexMode))
-          d.viewerHexMode = true;
+        if (boxButton("2: Zawijaj (F2)", d.viewerWrap) || ImGui::IsKeyPressed(ImGuiKey_F2))
+          d.viewerWrap = !d.viewerWrap;
+        ImGui::SameLine();
+        if (boxButton("3: HEX (F4)", d.viewerHexMode) || ImGui::IsKeyPressed(ImGuiKey_F4))
+          d.viewerHexMode = !d.viewerHexMode;
+        ImGui::SameLine();
+        if (boxButton("5: Idź do (F5)") || ImGui::IsKeyPressed(ImGuiKey_F5)) {
+          ImGui::OpenPopup("##ListerGoto");
+        }
       }
       ImGui::SameLine(ImGui::GetContentRegionAvail().x - 75.0f);
       if (boxButton("Zamknij"))
         d.kind = DialogKind::None;
+
+      static std::string gotoInput;
+      if (ImGui::BeginPopup("##ListerGoto")) {
+        ImGui::TextUnformatted(d.viewerHexMode ? "Offset HEX (np. 1A0):" : "Numer linii:");
+        ImGui::SetNextItemWidth(140.0f);
+        bool go = ImGui::InputText("##ListerGotoIn", &gotoInput, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (go || ImGui::Button("Skocz")) {
+          if (!gotoInput.empty()) {
+            d.viewerScrollToLine = d.viewerHexMode
+                                       ? static_cast<int>(std::strtoul(gotoInput.c_str(), nullptr, 16) / 16)
+                                       : std::max(0, std::atoi(gotoInput.c_str()) - 1);
+          }
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      }
+
+      if (!d.viewerIsImage) {
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputTextWithHint("##ViewerSearch", "Szukaj (F7 / Shift+F7)...", &d.viewerSearchQuery);
+        ImGui::SameLine();
+        auto findMatch = [&](bool forward) {
+          if (d.viewerSearchQuery.empty()) return;
+          const std::string &txt = d.viewerHexMode ? d.viewerHexText : d.viewerText;
+          if (txt.empty()) return;
+          size_t pos = std::string::npos;
+          if (forward) {
+            size_t start = (d.viewerMatchOffset >= 0) ? static_cast<size_t>(d.viewerMatchOffset + 1) : 0;
+            pos = txt.find(d.viewerSearchQuery, start);
+            if (pos == std::string::npos) pos = txt.find(d.viewerSearchQuery, 0);
+          } else {
+            size_t start = (d.viewerMatchOffset > 0) ? static_cast<size_t>(d.viewerMatchOffset - 1) : txt.size();
+            pos = txt.rfind(d.viewerSearchQuery, start);
+            if (pos == std::string::npos) pos = txt.rfind(d.viewerSearchQuery);
+          }
+          if (pos != std::string::npos) {
+            d.viewerMatchOffset = static_cast<int>(pos);
+            int ln = 0;
+            for (size_t i = 0; i < pos; ++i) if (txt[i] == '\n') ++ln;
+            d.viewerScrollToLine = ln;
+          }
+        };
+        if (boxButton("Dalej (F7)") || (!ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_F7))) {
+          findMatch(true);
+        }
+        ImGui::SameLine();
+        if (boxButton("Wstecz (⇧F7)") || (ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_F7))) {
+          findMatch(false);
+        }
+      }
       ImGui::Separator();
 
       if (d.viewerIsImage && d.viewerImageTexture != nullptr) {
@@ -3056,12 +3255,20 @@ void CommanderUI::renderDialogs() {
         const std::string &content =
             d.viewerHexMode ? d.viewerHexText : d.viewerText;
         ImGui::BeginChild("##ViewerScroll", ImVec2(0, 0),
-                          ImGuiChildFlags_Borders);
+                          ImGuiChildFlags_Borders,
+                          d.viewerWrap ? ImGuiWindowFlags_None : ImGuiWindowFlags_HorizontalScrollbar);
+        if (d.viewerScrollToLine >= 0) {
+          float lineH = ImGui::GetTextLineHeightWithSpacing();
+          ImGui::SetScrollY(static_cast<float>(d.viewerScrollToLine) * lineH);
+          d.viewerScrollToLine = -1;
+        }
+        if (d.viewerWrap && !d.viewerHexMode) ImGui::PushTextWrapPos(0.0f);
         if (d.viewerHexMode) {
           ImGui::TextUnformatted(content.c_str());
         } else {
           renderSyntaxText(content, detectSyntaxLanguage(d.targetItem.name));
         }
+        if (d.viewerWrap && !d.viewerHexMode) ImGui::PopTextWrapPos();
         ImGui::EndChild();
         if (fonts_.mono)
           ImGui::PopFont();
@@ -3074,25 +3281,95 @@ void CommanderUI::renderDialogs() {
     centerNext(860, 600);
     ImGui::OpenPopup("Edytor (F4)");
     if (ImGui::BeginPopupModal("Edytor (F4)")) {
-      ImGui::TextColored(AntigravityColors::accent, "%s",
-                         d.targetItem.name.c_str());
-      ImGui::SameLine(0, 16);
-      if (boxButton("Zapisz (F2)", true))
+      ImGui::TextColored(AntigravityColors::accent, "%s%s",
+                         d.targetItem.name.c_str(), d.editorDirty ? " *" : "");
+      ImGui::SameLine(0, 12);
+      if (boxButton("Zapisz (F2)", true) || (!ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_F2)))
         engine_.saveEditor();
+      ImGui::SameLine();
+      if (boxButton("Zapisz jako (⇧F2)") || (ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_F2)))
+        ImGui::OpenPopup("##EditorSaveAs");
+      ImGui::SameLine();
+      if (boxButton("Szukaj/Zamień (F7)") || ImGui::IsKeyPressed(ImGuiKey_F7))
+        ImGui::OpenPopup("##EditorFindReplace");
+      ImGui::SameLine();
+      if (boxButton("Linia (⌥L)") || (ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_L)))
+        ImGui::OpenPopup("##EditorGotoLine");
+      ImGui::SameLine();
+      if (boxButton("Nr linii (⌥N)", d.editorShowLineNumbers) ||
+          (ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_N)))
+        d.editorShowLineNumbers = !d.editorShowLineNumbers;
       ImGui::SameLine();
       if (boxButton(tr("editor.syntax_preview"), d.editorPreviewHighlight))
         d.editorPreviewHighlight = !d.editorPreviewHighlight;
       ImGui::SameLine();
       if (boxButton("Zamknij (Esc)"))
         d.kind = DialogKind::None;
+
+      static std::string saveAsName;
+      if (ImGui::BeginPopup("##EditorSaveAs")) {
+        ImGui::TextUnformatted("Nowa nazwa / ścieżka:");
+        ImGui::SetNextItemWidth(260.0f);
+        bool enter = ImGui::InputText("##SaveAsIn", &saveAsName, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (enter || ImGui::Button("Zapisz")) {
+          if (engine_.saveEditorAs(saveAsName)) ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      }
+      if (ImGui::BeginPopup("##EditorFindReplace")) {
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputTextWithHint("##EdFind", "Szukaj...", &d.editorSearchQuery);
+        ImGui::SetNextItemWidth(220.0f);
+        ImGui::InputTextWithHint("##EdRepl", "Zamień na...", &d.editorReplaceQuery);
+        if (ImGui::Button("Zamień wszystkie") && !d.editorSearchQuery.empty()) {
+          size_t pos = 0;
+          int count = 0;
+          while ((pos = d.editorBuffer.find(d.editorSearchQuery, pos)) != std::string::npos) {
+            d.editorBuffer.replace(pos, d.editorSearchQuery.size(), d.editorReplaceQuery);
+            pos += d.editorReplaceQuery.size();
+            ++count;
+          }
+          if (count > 0) d.editorDirty = true;
+          engine_.showToast("Zamieniono wystąpień: " + std::to_string(count));
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      }
+      static std::string edGotoLine;
+      if (ImGui::BeginPopup("##EditorGotoLine")) {
+        ImGui::TextUnformatted("Numer linii:");
+        ImGui::SetNextItemWidth(120.0f);
+        bool enter = ImGui::InputText("##EdGotoIn", &edGotoLine, ImGuiInputTextFlags_EnterReturnsTrue);
+        if (enter || ImGui::Button("Skocz")) {
+          if (!edGotoLine.empty()) d.editorScrollToLine = std::max(0, std::atoi(edGotoLine.c_str()) - 1);
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      }
       ImGui::Separator();
 
       if (fonts_.mono)
         ImGui::PushFont(fonts_.mono);
       ImVec2 avail = ImGui::GetContentRegionAvail();
+      if (d.editorShowLineNumbers) {
+        float gutterW = 46.0f;
+        ImGui::BeginChild("##EditorGutter", ImVec2(gutterW, avail.y), ImGuiChildFlags_Borders);
+        int totalL = 1;
+        for (char c : d.editorBuffer) if (c == '\n') ++totalL;
+        for (int i = 1; i <= totalL; ++i) {
+          ImGui::TextColored(AntigravityColors::textMuted, "%4d", i);
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        avail.x = std::max(100.0f, avail.x - gutterW - 8.0f);
+      }
       if (d.editorPreviewHighlight) {
-        ImGui::BeginChild("##EditorSyntaxView", ImVec2(0, 0),
+        ImGui::BeginChild("##EditorSyntaxView", avail,
                           ImGuiChildFlags_Borders);
+        if (d.editorScrollToLine >= 0) {
+          ImGui::SetScrollY(static_cast<float>(d.editorScrollToLine) * ImGui::GetTextLineHeightWithSpacing());
+          d.editorScrollToLine = -1;
+        }
         renderSyntaxText(d.editorBuffer,
                          detectSyntaxLanguage(d.targetItem.name));
         ImGui::EndChild();

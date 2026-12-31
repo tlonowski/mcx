@@ -22,6 +22,7 @@ private:
     PaneSide historySide_ = PaneSide::Left;
     int terminalScrollOffset_ = 0;
     double escPrefixTime_ = -1.0;
+    double ctrlXPrefixTime_ = -1.0;
 
     void handleGlobalShortcuts();
     void handleTerminalInput();

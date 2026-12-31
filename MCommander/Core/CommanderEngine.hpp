@@ -107,10 +107,17 @@ struct DialogState {
     void* viewerImageTexture = nullptr;
     int viewerImageWidth = 0;
     int viewerImageHeight = 0;
+    bool viewerWrap = true;
+    int viewerScrollToLine = -1;
+    int viewerMatchOffset = -1;
     std::string viewerText;
     std::string viewerHexText;
     std::string viewerSearchQuery;
     std::string editorBuffer;
+    std::string editorSearchQuery;
+    std::string editorReplaceQuery;
+    int editorScrollToLine = -1;
+    bool editorShowLineNumbers = false;
     bool editorDirty = false;
     bool editorPreviewHighlight = false;
 
@@ -180,6 +187,7 @@ public:
     bool requestScrollToCursorRight = false;
     bool requestHotlistPopup = false;
     bool requestHistoryPopup = false;
+    bool requestCmdHistoryPopup = false;
 
     std::optional<FileOperationProgress> operationProgress;
     std::deque<QueuedTransferJob> transferQueue;
@@ -293,8 +301,14 @@ public:
     void openViewer(const FileItem& item);
     void openEditor(const FileItem& item);
     void saveEditor();
+    bool saveEditorAs(const std::string& newName);
 
     void insertCursorNameToCommandLine(bool fullPath);
+    void insertTextToCommandLine(const std::string& text);
+    void insertSelectedNamesToCommandLine();
+    void completeCommandLine();
+    void navigateCommandHistory(int delta);
+    void syncOppositeToActive();
     void runCommandInput();
 
     void loadFavorites();

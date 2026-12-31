@@ -10,6 +10,7 @@ struct ViewerState {
     uint8_t* data;
     uint32_t size;
     bool hexMode;
+    bool wrapMode;
     int scrollLine;
     int totalLines;
     Vec<uint32_t> lineOffsets;

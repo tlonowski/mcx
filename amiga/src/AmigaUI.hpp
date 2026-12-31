@@ -114,7 +114,11 @@ private:
     void ActionCompareDirs(AppState& app);
     void ActionChecksums(AppState& app);
     void ActionPackLha(AppState& app);
+    void ActionUnpackArchive(AppState& app);
     void ActionSyncPanes(AppState& app);
+    void ActionDriveSelect(AppState& app, int panelIdx);
+    void ActionQuickSearch(AppState& app);
+    void ActionAssign(AppState& app);
     void ActionCopy(AppState& app);
     void ActionMoveOrRename(AppState& app, bool renameOnly);
     void ActionMkDir(AppState& app);
@@ -130,6 +134,9 @@ private:
 
     void RunViewerLoop(const char* path);
     void RunEditorLoop(const char* path);
+    void RunIconEditorLoop(const char* path, bool readOnly);
+    void RunModViewerLoop(const char* path);
+    void RunIlbmViewerLoop(const char* path);
 };
 
 } // namespace ui

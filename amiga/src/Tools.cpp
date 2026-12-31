@@ -8,6 +8,7 @@ void ViewerState::Init() {
     data = nullptr;
     size = 0;
     hexMode = false;
+    wrapMode = true;
     scrollLine = 0;
     totalLines = 0;
     searchQuery[0] = '\0';
@@ -93,7 +94,7 @@ void ViewerState::RebuildLines(int maxCols) {
             col = 0;
         } else if (c != '\r') {
             ++col;
-            if (col >= maxCols && i + 1 < size && data[i + 1] != '\n') {
+            if (wrapMode && col >= maxCols && i + 1 < size && data[i + 1] != '\n') {
                 lineOffsets.PushBack(i + 1);
                 col = 0;
             }

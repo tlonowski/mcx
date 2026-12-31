@@ -333,6 +333,10 @@ bool ReadDirectory(PanelState& panel, char* errOut, size_t errSize) {
         fe.sizeCalculated = !fe.isDir;
         fe.kind = ClassifyEntry(fe.name, fe.isDir, fe.protection);
 
+        if (panel.hideInfoFiles) {
+            size_t nlen = strlen(fe.name);
+            if (nlen >= 5 && StrCaseCmp(fe.name + nlen - 5, ".info") == 0) continue;
+        }
         if (panel.filterMask[0] && strcmp(panel.filterMask, "*") != 0 && !fe.isDir) {
             if (!WildMatch(panel.filterMask, fe.name)) continue;
         }
@@ -755,6 +759,169 @@ bool OpenAmigaShell(const char* currentDir) {
         UnLock(dirLock);
     }
     return con != 0;
+}
+
+bool ListLhaDirectory(const char* archivePath, const char* subPath,
+                      Vec<FileEntry>& entries, char* errOut, size_t errSize) {
+    entries.Clear();
+    FileEntry up;
+    memset(&up, 0, sizeof(up));
+    SafeCopy(up.name, sizeof(up.name), "..");
+    up.isDir = true;
+    up.isParent = true;
+    up.kind = EntryKind::Directory;
+    entries.PushBack(up);
+
+    const char* listFile = "T:mcx_lha_list";
+    DeleteFile(listFile);
+
+    char cmd[640];
+    snprintf(cmd, sizeof(cmd), "lha lq \"%s\" >%s", archivePath, listFile);
+    if (!RunAmigaCommand(cmd, nullptr, errOut, errSize)) {
+        return false;
+    }
+
+    BPTR fh = Open(listFile, MODE_OLDFILE);
+    if (!fh) {
+        SafeCopy(errOut, errSize, "Cannot read lha listing");
+        return false;
+    }
+
+    size_t subLen = subPath ? strlen(subPath) : 0;
+    char line[512];
+    while (FGets(fh, line, sizeof(line)) != nullptr) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' ')) {
+            line[--len] = '\0';
+        }
+        if (len == 0) continue;
+        if (line[0] == '-' || StrNCaseCmp(line, "Original", 8) == 0 ||
+            StrNCaseCmp(line, "Listing", 7) == 0 || StrCaseStr(line, "files") != nullptr) {
+            // Check if it looks like summary line ("12 files ...")
+            if (line[0] == '-' || StrNCaseCmp(line, "Original", 8) == 0 || StrNCaseCmp(line, "Listing", 7) == 0) {
+                continue;
+            }
+        }
+
+        // Parse size at start of line
+        const char* p = line;
+        while (*p == ' ') ++p;
+        if (*p < '0' || *p > '9') continue;
+        char* afterSize = nullptr;
+        uint32_t fsize = static_cast<uint32_t>(strtoul(p, &afterSize, 10));
+        if (!afterSize || afterSize == p) continue;
+
+        // Find time token HH:MM:SS or HH:MM and take filename after it
+        const char* nameStart = nullptr;
+        const char* colon = strchr(afterSize, ':');
+        if (colon && colon > afterSize && colon[-1] >= '0' && colon[-1] <= '9') {
+            const char* sp = strchr(colon, ' ');
+            if (sp) {
+                while (*sp == ' ') ++sp;
+                if (*sp) nameStart = sp;
+            }
+        }
+        if (!nameStart) continue;
+
+        char rel[256];
+        SafeCopy(rel, sizeof(rel), nameStart);
+        // Strip leading "./" or "/"
+        const char* rp = rel;
+        while (rp[0] == '.' && rp[1] == '/') rp += 2;
+        while (rp[0] == '/') ++rp;
+
+        if (subLen > 0) {
+            if (StrNCaseCmp(rp, subPath, subLen) != 0) continue;
+            rp += subLen;
+        }
+        if (!*rp) continue;
+
+        const char* slash = strchr(rp, '/');
+        if (slash) {
+            char dirName[112];
+            size_t dlen = Min<size_t>(sizeof(dirName) - 1, static_cast<size_t>(slash - rp));
+            memcpy(dirName, rp, dlen);
+            dirName[dlen] = '\0';
+            if (!dirName[0]) continue;
+            bool exists = false;
+            for (size_t i = 0; i < entries.Size(); ++i) {
+                if (entries[i].isDir && StrCaseCmp(entries[i].name, dirName) == 0) {
+                    exists = true;
+                    break;
+                }
+            }
+            if (!exists) {
+                FileEntry de;
+                memset(&de, 0, sizeof(de));
+                SafeCopy(de.name, sizeof(de.name), dirName);
+                de.isDir = true;
+                de.kind = EntryKind::Directory;
+                entries.PushBack(de);
+            }
+        } else {
+            FileEntry fe;
+            memset(&fe, 0, sizeof(fe));
+            SafeCopy(fe.name, sizeof(fe.name), rp);
+            fe.size = fsize;
+            fe.sizeCalculated = true;
+            fe.kind = ClassifyEntry(fe.name, false, 0);
+            entries.PushBack(fe);
+        }
+    }
+
+    Close(fh);
+    DeleteFile(listFile);
+    return true;
+}
+
+bool ExtractLhaSingle(const char* archivePath, const char* internalPath,
+                      const char* dstDir, char* errOut, size_t errSize) {
+    char cmd[768];
+    snprintf(cmd, sizeof(cmd), "lha -q x \"%s\" \"%s\" \"%s\"", archivePath, internalPath, dstDir);
+    return RunAmigaCommand(cmd, dstDir, errOut, errSize);
+}
+
+void LoadPrefs(AppState& app) {
+    BPTR fh = Open("ENVARC:mcx.prefs", MODE_OLDFILE);
+    if (!fh) return;
+    char line[560];
+    while (FGets(fh, line, sizeof(line)) != nullptr) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        char* eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        const char* k = line;
+        const char* v = eq + 1;
+        if (strcmp(k, "path0") == 0) SafeCopy(app.panels[0].path, sizeof(app.panels[0].path), v);
+        else if (strcmp(k, "path1") == 0) SafeCopy(app.panels[1].path, sizeof(app.panels[1].path), v);
+        else if (strcmp(k, "brief0") == 0) app.panels[0].briefMode = (atoi(v) != 0);
+        else if (strcmp(k, "brief1") == 0) app.panels[1].briefMode = (atoi(v) != 0);
+        else if (strcmp(k, "hideinfo0") == 0) app.panels[0].hideInfoFiles = (atoi(v) != 0);
+        else if (strcmp(k, "hideinfo1") == 0) app.panels[1].hideInfoFiles = (atoi(v) != 0);
+        else if (strcmp(k, "sort0") == 0) app.panels[0].sortMode = static_cast<SortMode>(Clamp(atoi(v), 0, 3));
+        else if (strcmp(k, "sort1") == 0) app.panels[1].sortMode = static_cast<SortMode>(Clamp(atoi(v), 0, 3));
+        else if (strcmp(k, "asc0") == 0) app.panels[0].sortAsc = (atoi(v) != 0);
+        else if (strcmp(k, "asc1") == 0) app.panels[1].sortAsc = (atoi(v) != 0);
+    }
+    Close(fh);
+}
+
+void SavePrefs(const AppState& app) {
+    BPTR fh = Open("ENVARC:mcx.prefs", MODE_NEWFILE);
+    if (!fh) return;
+    char line[560];
+    snprintf(line, sizeof(line), "path0=%s\n", app.panels[0].path); FPuts(fh, line);
+    snprintf(line, sizeof(line), "path1=%s\n", app.panels[1].path); FPuts(fh, line);
+    snprintf(line, sizeof(line), "brief0=%d\n", app.panels[0].briefMode ? 1 : 0); FPuts(fh, line);
+    snprintf(line, sizeof(line), "brief1=%d\n", app.panels[1].briefMode ? 1 : 0); FPuts(fh, line);
+    snprintf(line, sizeof(line), "hideinfo0=%d\n", app.panels[0].hideInfoFiles ? 1 : 0); FPuts(fh, line);
+    snprintf(line, sizeof(line), "hideinfo1=%d\n", app.panels[1].hideInfoFiles ? 1 : 0); FPuts(fh, line);
+    snprintf(line, sizeof(line), "sort0=%d\n", static_cast<int>(app.panels[0].sortMode)); FPuts(fh, line);
+    snprintf(line, sizeof(line), "sort1=%d\n", static_cast<int>(app.panels[1].sortMode)); FPuts(fh, line);
+    snprintf(line, sizeof(line), "asc0=%d\n", app.panels[0].sortAsc ? 1 : 0); FPuts(fh, line);
+    snprintf(line, sizeof(line), "asc1=%d\n", app.panels[1].sortAsc ? 1 : 0); FPuts(fh, line);
+    Close(fh);
 }
 
 } // namespace fs

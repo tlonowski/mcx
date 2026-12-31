@@ -5,6 +5,7 @@
 #include <graphics/text.h>
 
 extern struct Library* GadToolsBase;
+extern struct Library* IconBase;
 
 namespace mcx {
 namespace ui {
@@ -127,6 +128,7 @@ static const struct NewMenu kWbNewMenus[] = {
     { NM_ITEM,  const_cast<STRPTR>("Directory Hotlist"),  const_cast<STRPTR>("D"), 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Swap Panels"),        const_cast<STRPTR>("U"), 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Target = Source"),    nullptr, 0, 0, nullptr },
+    { NM_ITEM,  const_cast<STRPTR>("Make Assign..."),     nullptr, 0, 0, nullptr },
 
     { NM_TITLE, const_cast<STRPTR>("Options"), nullptr, 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Sort Active: Name"),      nullptr, 0, 0, nullptr },
@@ -135,6 +137,7 @@ static const struct NewMenu kWbNewMenus[] = {
     { NM_ITEM,  const_cast<STRPTR>("Sort Active: Date"),      nullptr, 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Reverse Sort Order"),     nullptr, 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Help & Shortcuts (F1)"),  nullptr, 0, 0, nullptr },
+    { NM_ITEM,  const_cast<STRPTR>("Save Setup (ENVARC:)"),   nullptr, 0, 0, nullptr },
 
     { NM_TITLE, const_cast<STRPTR>("Right"), nullptr, 0, 0, nullptr },
     { NM_ITEM,  const_cast<STRPTR>("Sort by Name"),       nullptr, 0, 0, nullptr },
@@ -159,6 +162,58 @@ bool AmigaUI::Init(AppState& app, bool wbMode) {
         8,
         FS_NORMAL,
         FPF_ROMFONT
+    };
+    static struct TextAttr mcxAttr = {
+        const_cast<STRPTR>("mcxterm.font"),
+        12,
+        FS_NORMAL,
+        FPF_DESIGNED
+    };
+
+    auto initEmbeddedFont = [&]() -> bool {
+        if (customFont_) return true;
+        constexpr int kFontMod = 98;
+        chipFontData_ = static_cast<uint8_t*>(AllocMem(kFontMod * 12, MEMF_CHIP | MEMF_CLEAR));
+        fontLocData_ = static_cast<uint16_t*>(AllocMem(97 * 4, MEMF_PUBLIC | MEMF_CLEAR));
+        struct TextFont* tf = static_cast<struct TextFont*>(AllocMem(sizeof(struct TextFont), MEMF_PUBLIC | MEMF_CLEAR));
+        if (chipFontData_ && fontLocData_ && tf) {
+            for (int ch = 0; ch < 96; ++ch) {
+                for (int y = 0; y < 12; ++y) {
+                    chipFontData_[y * kFontMod + ch] = kFont8x16[ch][y];
+                }
+                fontLocData_[ch * 2] = static_cast<uint16_t>(ch * 8);
+                fontLocData_[ch * 2 + 1] = 8;
+            }
+            fontLocData_[96 * 2] = 0;
+            fontLocData_[96 * 2 + 1] = 8;
+
+            tf->tf_Message.mn_Node.ln_Type = NT_FONT;
+            tf->tf_Message.mn_Node.ln_Name = const_cast<STRPTR>("mcxterm.font");
+            tf->tf_Message.mn_Length = sizeof(struct TextFont);
+            tf->tf_YSize = 12;
+            tf->tf_Style = FS_NORMAL;
+            tf->tf_Flags = FPF_DESIGNED;
+            tf->tf_XSize = 8;
+            tf->tf_Baseline = 9;
+            tf->tf_BoldSmear = 1;
+            tf->tf_LoChar = 32;
+            tf->tf_HiChar = 127;
+            tf->tf_CharData = chipFontData_;
+            tf->tf_Modulo = kFontMod;
+            tf->tf_CharLoc = fontLocData_;
+            tf->tf_Extension = nullptr;
+
+            if (ExtendFont(tf, nullptr)) {
+                font_ = tf;
+                customFont_ = true;
+                AddFont(font_);
+                return true;
+            }
+            FreeMem(tf, sizeof(struct TextFont));
+        }
+        if (chipFontData_) { FreeMem(chipFontData_, kFontMod * 12); chipFontData_ = nullptr; }
+        if (fontLocData_) { FreeMem(fontLocData_, 97 * 4); fontLocData_ = nullptr; }
+        return false;
     };
 
     if (wbMode_) {
@@ -193,7 +248,7 @@ bool AmigaUI::Init(AppState& app, bool wbMode) {
             WA_PubScreen, reinterpret_cast<ULONG>(wbScr),
             WA_Flags, WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET |
                       WFLG_SIZEGADGET | WFLG_ACTIVATE | WFLG_SMART_REFRESH | WFLG_NEWLOOKMENUS,
-            WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_ACTIVEWINDOW |
+            WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_ACTIVEWINDOW |
                       IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_MENUPICK,
             TAG_DONE);
 
@@ -252,13 +307,14 @@ bool AmigaUI::Init(AppState& app, bool wbMode) {
             static_cast<UWORD>(~0)
         };
 
+        bool hasMcxFont = initEmbeddedFont();
         screen_ = OpenScreenTags(nullptr,
             SA_Width, 640,
             SA_Height, scrH,
             SA_Depth, 4,
             SA_Title, reinterpret_cast<ULONG>("mcx Amiga 1.0.17  (drag bar down / LAmiga+M)"),
             SA_DisplayID, displayId,
-            SA_Font, reinterpret_cast<ULONG>(&topazAttr),
+            SA_Font, reinterpret_cast<ULONG>(hasMcxFont ? &mcxAttr : &topazAttr),
             SA_Pens, reinterpret_cast<ULONG>(pens),
             SA_ShowTitle, TRUE,
             SA_Draggable, TRUE,
@@ -307,7 +363,7 @@ bool AmigaUI::Init(AppState& app, bool wbMode) {
             WA_Borderless, TRUE,
             WA_Activate, TRUE,
             WA_RMBTrap, TRUE,
-            WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_ACTIVEWINDOW,
+            WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_ACTIVEWINDOW,
             TAG_DONE);
 
         if (!window_) {
@@ -320,60 +376,19 @@ bool AmigaUI::Init(AppState& app, bool wbMode) {
     int winH = window_->Height - window_->BorderTop - window_->BorderBottom;
 
     rp_ = window_->RPort;
-    if (charH_ == 12) {
-        // Modulo must be even (98 bytes/row for 97 glyphs including notdef at index 96)
-        constexpr int kFontMod = 98;
-        chipFontData_ = static_cast<uint8_t*>(AllocMem(kFontMod * 12, MEMF_CHIP | MEMF_CLEAR));
-        fontLocData_ = static_cast<uint16_t*>(AllocMem(97 * 4, MEMF_PUBLIC | MEMF_CLEAR));
-        struct TextFont* tf = static_cast<struct TextFont*>(AllocMem(sizeof(struct TextFont), MEMF_PUBLIC | MEMF_CLEAR));
-        if (chipFontData_ && fontLocData_ && tf) {
-            for (int ch = 0; ch < 96; ++ch) {
-                for (int y = 0; y < 12; ++y) {
-                    chipFontData_[y * kFontMod + ch] = kFont8x16[ch][y];
-                }
-                fontLocData_[ch * 2] = static_cast<uint16_t>(ch * 8);
-                fontLocData_[ch * 2 + 1] = 8;
-            }
-            // Fallback notdef glyph at index 96
-            fontLocData_[96 * 2] = 0;
-            fontLocData_[96 * 2 + 1] = 8;
-
-            tf->tf_Message.mn_Node.ln_Type = NT_FONT;
-            tf->tf_Message.mn_Node.ln_Name = const_cast<STRPTR>("mcxterm.font");
-            tf->tf_Message.mn_Length = sizeof(struct TextFont);
-            tf->tf_YSize = 12;
-            tf->tf_Style = FS_NORMAL;
-            tf->tf_Flags = FPF_DESIGNED;
-            tf->tf_XSize = 8;
-            tf->tf_Baseline = 9;
-            tf->tf_BoldSmear = 1;
-            tf->tf_LoChar = 32;
-            tf->tf_HiChar = 127;
-            tf->tf_CharData = chipFontData_;
-            tf->tf_Modulo = kFontMod;
-            tf->tf_CharLoc = fontLocData_;
-            tf->tf_Extension = nullptr;
-
-            if (ExtendFont(tf, nullptr)) {
-                font_ = tf;
-                customFont_ = true;
-                SetFont(rp_, font_);
-            } else {
-                FreeMem(tf, sizeof(struct TextFont));
-            }
-        }
-        if (!customFont_) {
-            if (chipFontData_) { FreeMem(chipFontData_, kFontMod * 12); chipFontData_ = nullptr; }
-            if (fontLocData_) { FreeMem(fontLocData_, 97 * 4); fontLocData_ = nullptr; }
+    if (charH_ == 12 && initEmbeddedFont()) {
+        SetFont(rp_, font_);
+    } else {
+        if (charH_ == 12) {
             charH_ = 8;
             baseline_ = 6;
             rows_ = winH / charH_;
             listRows_ = rows_ - 7;
         }
-    }
-    if (!customFont_) {
-        font_ = OpenFont(&topazAttr);
-        if (font_) SetFont(rp_, font_);
+        if (!customFont_) {
+            font_ = OpenFont(&topazAttr);
+            if (font_) SetFont(rp_, font_);
+        }
     }
     SetDrMd(rp_, JAM2);
 
@@ -404,6 +419,7 @@ void AmigaUI::Shutdown() {
     }
     if (font_) {
         if (customFont_) {
+            RemFont(font_);
             StripFont(font_);
             FreeMem(font_, sizeof(struct TextFont));
         } else {
@@ -542,6 +558,17 @@ void AmigaUI::DrawBox(int cx, int cy, int cw, int ch, UBYTE borderPen, UBYTE fil
 void AmigaUI::DrawButton(int cx, int cy, int cw, const char* label, bool highlighted, bool pressed) {
     UBYTE bg = pressed ? PEN_PANEL_INACT : (highlighted ? PEN_CURSOR : PEN_BTN);
     UBYTE fg = pressed ? PEN_WHITE : (highlighted ? PEN_YELLOW : PEN_WHITE);
+    int padY = (charH_ >= 12) ? 3 : 2;
+    int x0 = originX_ + cx * 8;
+    int y0 = originY_ + cy * charH_ - padY;
+    int x1 = originX_ + (cx + cw) * 8 - 1;
+    int y1 = originY_ + (cy + 1) * charH_ - 1 + padY;
+
+    UBYTE mFg, mBg;
+    MapColorPair(fg, bg, mFg, mBg);
+    SetAPen(rp_, mBg);
+    RectFill(rp_, x0, y0, x1, y1);
+
     int len = static_cast<int>(strlen(label));
     char buf[40];
     int inner = Min(cw, static_cast<int>(sizeof(buf) - 1));
@@ -553,10 +580,6 @@ void AmigaUI::DrawButton(int cx, int cy, int cw, const char* label, bool highlig
     buf[inner] = '\0';
     DrawTextAt(cx, cy, buf, cw, fg, bg);
 
-    int x0 = originX_ + cx * 8;
-    int y0 = originY_ + cy * charH_;
-    int x1 = originX_ + (cx + cw) * 8 - 1;
-    int y1 = originY_ + (cy + 1) * charH_ - 1;
     UBYTE tl = MapPen(pressed ? PEN_BORDER : PEN_WHITE);
     UBYTE br = MapPen(pressed ? PEN_WHITE : PEN_BORDER);
 
@@ -571,9 +594,12 @@ void AmigaUI::DrawButton(int cx, int cy, int cw, const char* label, bool highlig
 }
 
 bool AmigaUI::HitButton(WORD mx, WORD my, int cx, int cy, int cw) const {
-    int x = (mx - originX_) / 8;
-    int y = (my - originY_) / charH_;
-    return (x >= cx && x < cx + cw && y == cy);
+    int padY = (charH_ >= 12) ? 3 : 2;
+    int x0 = originX_ + cx * 8;
+    int y0 = originY_ + cy * charH_ - padY;
+    int x1 = originX_ + (cx + cw) * 8 - 1;
+    int y1 = originY_ + (cy + 1) * charH_ - 1 + padY;
+    return (mx >= x0 && mx <= x1 && my >= y0 && my <= y1);
 }
 
 void AmigaUI::RenderTopBar(const AppState& app) {
@@ -630,6 +656,136 @@ void AmigaUI::RenderInfoSubpanel(const AppState& app, int cx, int cw) {
     }
 }
 
+static bool IsInfoFile(const char* path) {
+    if (!path) return false;
+    size_t len = strlen(path);
+    return (len >= 5 && StrCaseCmp(path + len - 5, ".info") == 0);
+}
+
+static void StripInfoExt(const char* path, char* out, size_t outSize) {
+    SafeCopy(out, outSize, path);
+    size_t len = strlen(out);
+    if (len >= 5 && StrCaseCmp(out + len - 5, ".info") == 0) {
+        out[len - 5] = '\0';
+    }
+}
+
+static const char* IconTypeName(UBYTE t) {
+    switch (t) {
+        case WBDISK:    return "Disk (WBDISK)";
+        case WBDRAWER:  return "Drawer (WBDRAWER)";
+        case WBTOOL:    return "Tool (WBTOOL)";
+        case WBPROJECT: return "Project (WBPROJECT)";
+        case WBGARBAGE: return "Trashcan (WBGARBAGE)";
+        case WBDEVICE:  return "Device";
+        case WBKICK:    return "Kickstart";
+        case WBAPPICON: return "AppIcon";
+        default:        return "Unknown";
+    }
+}
+
+struct ModSampleInfo {
+    char name[23];
+    uint32_t bytes;
+};
+
+struct ModInfo {
+    char title[21];
+    char tag[5];
+    int channels;
+    int songLen;
+    ModSampleInfo samples[31];
+};
+
+static bool IsModFile(const char* path) {
+    if (!path) return false;
+    const char* slash = strrchr(path, '/');
+    const char* colon = strrchr(path, ':');
+    const char* base = (slash > colon) ? (slash + 1) : (colon ? colon + 1 : path);
+    if (StrNCaseCmp(base, "mod.", 4) == 0) return true;
+    const char* dot = strrchr(base, '.');
+    return dot && (StrCaseCmp(dot, ".mod") == 0);
+}
+
+static bool ParseModFile(const char* path, ModInfo& out) {
+    memset(&out, 0, sizeof(out));
+    BPTR fh = Open(path, MODE_OLDFILE);
+    if (!fh) return false;
+    uint8_t hdr[1084];
+    LONG rd = Read(fh, hdr, sizeof(hdr));
+    Close(fh);
+    if (rd < 1084) return false;
+
+    memcpy(out.tag, hdr + 1080, 4);
+    out.tag[4] = '\0';
+    if (strcmp(out.tag, "M.K.") == 0 || strcmp(out.tag, "M!K!") == 0 ||
+        strcmp(out.tag, "FLT4") == 0 || strcmp(out.tag, "4CHN") == 0) {
+        out.channels = 4;
+    } else if (strcmp(out.tag, "6CHN") == 0) {
+        out.channels = 6;
+    } else if (strcmp(out.tag, "8CHN") == 0 || strcmp(out.tag, "FLT8") == 0) {
+        out.channels = 8;
+    } else {
+        return false;
+    }
+
+    for (int i = 0; i < 20; ++i) {
+        uint8_t c = hdr[i];
+        out.title[i] = (c >= 32 && c < 127) ? static_cast<char>(c) : ' ';
+    }
+    out.title[20] = '\0';
+    out.songLen = hdr[950];
+    for (int s = 0; s < 31; ++s) {
+        const uint8_t* sp = hdr + 20 + s * 30;
+        for (int i = 0; i < 22; ++i) {
+            uint8_t c = sp[i];
+            out.samples[s].name[i] = (c >= 32 && c < 127) ? static_cast<char>(c) : ' ';
+        }
+        out.samples[s].name[22] = '\0';
+        uint16_t words = (static_cast<uint16_t>(sp[22]) << 8) | sp[23];
+        out.samples[s].bytes = static_cast<uint32_t>(words) * 2U;
+    }
+    return true;
+}
+
+struct IlbmInfo {
+    uint16_t width;
+    uint16_t height;
+    uint8_t planes;
+    uint8_t compression;
+    uint32_t colors;
+};
+
+static bool IsIlbmFile(const char* path) {
+    if (!path) return false;
+    const char* dot = strrchr(path, '.');
+    return dot && (StrCaseCmp(dot, ".iff") == 0 || StrCaseCmp(dot, ".ilbm") == 0 || StrCaseCmp(dot, ".lbm") == 0);
+}
+
+static bool ParseIlbmFile(const char* path, IlbmInfo& out) {
+    memset(&out, 0, sizeof(out));
+    BPTR fh = Open(path, MODE_OLDFILE);
+    if (!fh) return false;
+    uint8_t buf[256];
+    LONG rd = Read(fh, buf, sizeof(buf));
+    Close(fh);
+    if (rd < 40) return false;
+    if (memcmp(buf, "FORM", 4) != 0 || memcmp(buf + 8, "ILBM", 4) != 0) return false;
+
+    for (LONG i = 12; i + 28 <= rd; ++i) {
+        if (memcmp(buf + i, "BMHD", 4) == 0) {
+            const uint8_t* b = buf + i + 8;
+            out.width = (static_cast<uint16_t>(b[0]) << 8) | b[1];
+            out.height = (static_cast<uint16_t>(b[2]) << 8) | b[3];
+            out.planes = b[8];
+            out.compression = b[10];
+            out.colors = (out.planes < 24) ? (1UL << out.planes) : 16777216UL;
+            return true;
+        }
+    }
+    return false;
+}
+
 void AmigaUI::RenderQuickViewBox(AppState& app, int cx, int cw) {
     const PanelState& act = app.Active();
     const FileEntry* fe = act.CurrentEntry();
@@ -642,6 +798,78 @@ void AmigaUI::RenderQuickViewBox(AppState& app, int cx, int cw) {
 
     char full[512];
     fs::JoinPath(act.path, fe->name, full, sizeof(full));
+
+    if (IsInfoFile(full) && IconBase) {
+        char basePath[512];
+        StripInfoExt(full, basePath, sizeof(basePath));
+        struct DiskObject* dobj = GetDiskObject(const_cast<STRPTR>(basePath));
+        if (dobj) {
+            int y = 3;
+            char line[64];
+            snprintf(line, sizeof(line), "Type:  %s", IconTypeName(dobj->do_Type));
+            DrawTextAt(cx + 2, y++, line, cw - 4, PEN_CYAN, PEN_PANEL_INACT);
+            snprintf(line, sizeof(line), "Size:  %dx%d  Stack: %ld",
+                     static_cast<int>(dobj->do_Gadget.Width),
+                     static_cast<int>(dobj->do_Gadget.Height),
+                     static_cast<long>(dobj->do_StackSize));
+            DrawTextAt(cx + 2, y++, line, cw - 4, PEN_WHITE, PEN_PANEL_INACT);
+            if (dobj->do_DefaultTool && *dobj->do_DefaultTool) {
+                snprintf(line, sizeof(line), "Tool:  %s", reinterpret_cast<const char*>(dobj->do_DefaultTool));
+                DrawTextAt(cx + 2, y++, line, cw - 4, PEN_GREEN, PEN_PANEL_INACT);
+            }
+            if (dobj->do_ToolTypes) {
+                DrawTextAt(cx + 2, y++, "ToolTypes:", cw - 4, PEN_YELLOW, PEN_PANEL_INACT);
+                for (int i = 0; dobj->do_ToolTypes[i] && y < rows_ - 5; ++i) {
+                    DrawTextAt(cx + 3, y++, reinterpret_cast<const char*>(dobj->do_ToolTypes[i]),
+                               cw - 5, PEN_WHITE, PEN_PANEL_INACT);
+                }
+            }
+            struct Image* img = reinterpret_cast<struct Image*>(dobj->do_Gadget.GadgetRender);
+            if (img && (y + 1) * charH_ + img->Height < (rows_ - 3) * charH_) {
+                DrawImage(rp_, img, originX_ + (cx + 2) * 8, originY_ + (y + 1) * charH_);
+            }
+            FreeDiskObject(dobj);
+            return;
+        }
+    }
+
+    if (IsModFile(full)) {
+        ModInfo mod;
+        if (ParseModFile(full, mod)) {
+            int y = 3;
+            char line[64];
+            DrawTextAt(cx + 2, y++, "ProTracker Module", cw - 4, PEN_CYAN, PEN_PANEL_INACT);
+            snprintf(line, sizeof(line), "Title: %s", mod.title);
+            DrawTextAt(cx + 2, y++, line, cw - 4, PEN_YELLOW, PEN_PANEL_INACT);
+            snprintf(line, sizeof(line), "Fmt: %s (%d ch) Len:%d", mod.tag, mod.channels, mod.songLen);
+            DrawTextAt(cx + 2, y++, line, cw - 4, PEN_GREEN, PEN_PANEL_INACT);
+            DrawTextAt(cx + 2, y++, "Samples:", cw - 4, PEN_MUTED, PEN_PANEL_INACT);
+            for (int s = 0; s < 31 && y < rows_ - 5; ++s) {
+                if (mod.samples[s].bytes == 0 && mod.samples[s].name[0] == ' ') continue;
+                snprintf(line, sizeof(line), "%02d:%-22.22s %5lu", s + 1, mod.samples[s].name,
+                         static_cast<unsigned long>(mod.samples[s].bytes));
+                DrawTextAt(cx + 2, y++, line, cw - 4, PEN_WHITE, PEN_PANEL_INACT);
+            }
+            return;
+        }
+    }
+
+    if (IsIlbmFile(full)) {
+        IlbmInfo ilbm;
+        if (ParseIlbmFile(full, ilbm)) {
+            int y = 3;
+            char line[64];
+            DrawTextAt(cx + 2, y++, "IFF ILBM Image", cw - 4, PEN_CYAN, PEN_PANEL_INACT);
+            snprintf(line, sizeof(line), "Size: %ux%u px", ilbm.width, ilbm.height);
+            DrawTextAt(cx + 2, y++, line, cw - 4, PEN_YELLOW, PEN_PANEL_INACT);
+            snprintf(line, sizeof(line), "Depth: %u planes (%lu col)", ilbm.planes, static_cast<unsigned long>(ilbm.colors));
+            DrawTextAt(cx + 2, y++, line, cw - 4, PEN_GREEN, PEN_PANEL_INACT);
+            snprintf(line, sizeof(line), "Pack: %s", ilbm.compression ? "ByteRun1" : "None");
+            DrawTextAt(cx + 2, y++, line, cw - 4, PEN_WHITE, PEN_PANEL_INACT);
+            DrawTextAt(cx + 2, y + 1, "Press F3 for MultiView", cw - 4, PEN_MUTED, PEN_PANEL_INACT);
+            return;
+        }
+    }
     if (strcmp(full, quickViewPath_) != 0) {
         SafeCopy(quickViewPath_, sizeof(quickViewPath_), full);
         char err[64];
@@ -725,13 +953,68 @@ void AmigaUI::RenderPanel(AppState& app, int panelIdx) {
                           (p.sortMode == SortMode::Extension) ? "Ext*" :
                           (p.sortMode == SortMode::Size) ? "Size*" : "Date*";
     char hdr[40];
-    snprintf(hdr, sizeof(hdr), "%-21s %7s %-8s", sortTag, "Size", "Attr");
+    if (p.briefMode) {
+        snprintf(hdr, sizeof(hdr), "%-18s| %-18s", sortTag, sortTag);
+    } else {
+        snprintf(hdr, sizeof(hdr), "%-21s %7s %-8s", sortTag, "Size", "Attr");
+    }
     DrawTextAt(cx + 1, 2, hdr, 38, hdrFg, bgPen);
 
     // Adjust scroll
+    int visibleCap = p.briefMode ? (listRows_ * 2) : listRows_;
     if (p.cursor < p.scroll) p.scroll = p.cursor;
-    if (p.cursor >= p.scroll + listRows_) p.scroll = p.cursor - listRows_ + 1;
+    if (p.cursor >= p.scroll + visibleCap) p.scroll = p.cursor - visibleCap + 1;
     if (p.scroll < 0) p.scroll = 0;
+
+    if (p.briefMode) {
+        auto entryColor = [&](const FileEntry& fe) -> UBYTE {
+            if (fe.selected) return PEN_YELLOW;
+            if (fe.isParent || fe.isVolume) return PEN_CYAN;
+            if (fe.isDir) return PEN_WHITE;
+            if (fe.kind == EntryKind::Archive) return PEN_ORANGE;
+            if (fe.kind == EntryKind::Executable) return PEN_GREEN;
+            return isActive ? PEN_WHITE : PEN_MUTED;
+        };
+        for (int row = 0; row < listRows_; ++row) {
+            int ry = 3 + row;
+            for (int col = 0; col < 2; ++col) {
+                int idx = p.scroll + col * listRows_ + row;
+                int colX = cx + 1 + col * 19;
+                if (idx >= static_cast<int>(p.entries.Size())) {
+                    DrawTextAt(colX, ry, "", 19, PEN_WHITE, bgPen);
+                    continue;
+                }
+                const FileEntry& fe = p.entries[static_cast<size_t>(idx)];
+                bool isCur = (idx == p.cursor);
+                UBYTE rowBg = isCur ? static_cast<UBYTE>(isActive ? PEN_CURSOR : PEN_BORDER) : bgPen;
+                UBYTE rowFg = entryColor(fe);
+                char cell[22];
+                if (fe.isDir && !fe.isParent && !fe.isVolume) {
+                    snprintf(cell, sizeof(cell), "%c/%-17.17s", fe.selected ? '*' : ' ', fe.name);
+                } else {
+                    snprintf(cell, sizeof(cell), "%c%-18.18s", fe.selected ? '*' : ' ', fe.name);
+                }
+                DrawTextAt(colX, ry, cell, 19, rowFg, rowBg);
+            }
+        }
+        // Panel footer below
+        char foot[40];
+        int selCount = p.SelectedCount();
+        if (selCount > 0) {
+            char sz[16];
+            FormatSize(p.SelectedBytes(), sz, sizeof(sz));
+            snprintf(foot, sizeof(foot), " %d selected (%s) ", selCount, sz);
+        } else if (p.hasVolumeInfo) {
+            char fre[16], tot[16];
+            FormatSize(p.volumeFreeBytes, fre, sizeof(fre));
+            FormatSize(p.volumeTotalBytes, tot, sizeof(tot));
+            snprintf(foot, sizeof(foot), " %s: %s free / %s ", p.volumeName, fre, tot);
+        } else {
+            snprintf(foot, sizeof(foot), " %lu items ", static_cast<unsigned long>(p.entries.Size()));
+        }
+        DrawTextAt(cx + 2, rows_ - 4, foot, 36, PEN_YELLOW, bgPen);
+        return;
+    }
 
     for (int row = 0; row < listRows_; ++row) {
         int idx = p.scroll + row;
@@ -939,11 +1222,12 @@ void AmigaUI::RenderAll(AppState& app) {
     PanelState& p = app.panels[ap];
     int oldCur = lastCursor_[ap];
     int oldScroll = lastScroll_[ap];
+    int visibleCap = p.briefMode ? (listRows_ * 2) : listRows_;
     if (p.cursor < p.scroll) p.scroll = p.cursor;
-    if (p.cursor >= p.scroll + listRows_) p.scroll = p.cursor - listRows_ + 1;
+    if (p.cursor >= p.scroll + visibleCap) p.scroll = p.cursor - visibleCap + 1;
     if (p.scroll < 0) p.scroll = 0;
 
-    if (p.scroll == oldScroll && p.cursor != oldCur && !p.diskUsageMode) {
+    if (!p.briefMode && p.scroll == oldScroll && p.cursor != oldCur && !p.diskUsageMode) {
         WaitTOF();
         RenderPanelRow(app, ap, oldCur - p.scroll);
         RenderPanelRow(app, ap, p.cursor - p.scroll);
@@ -1149,16 +1433,20 @@ int AmigaUI::ShowMenuModal(const char* title, const char* const* items, int coun
     int by = Max(1, (rows_ - bh) / 2);
     int sel = Clamp(initialIdx, 0, Max(0, count - 1));
 
+    auto drawRow = [&](int i) {
+        if (i < 0 || i >= count) return;
+        UBYTE bg = (i == sel) ? PEN_CURSOR : PEN_POPUP;
+        UBYTE fg = (i == sel) ? PEN_YELLOW : PEN_WHITE;
+        DrawTextAt(bx + 2, by + 2 + i, items[i], bw - 4, fg, bg);
+    };
     auto redraw = [&]() {
         DrawBox(bx, by, bw, bh, PEN_CYAN, PEN_POPUP, title);
-        for (int i = 0; i < count; ++i) {
-            UBYTE bg = (i == sel) ? PEN_CURSOR : PEN_POPUP;
-            UBYTE fg = (i == sel) ? PEN_YELLOW : PEN_WHITE;
-            DrawTextAt(bx + 2, by + 2 + i, items[i], bw - 4, fg, bg);
-        }
+        for (int i = 0; i < count; ++i) drawRow(i);
     };
     redraw();
+    ReportMouse(TRUE, window_);
 
+    int result = -1;
     while (true) {
         WaitPort(window_->UserPort);
         struct IntuiMessage* msg;
@@ -1168,19 +1456,31 @@ int AmigaUI::ShowMenuModal(const char* title, const char* const* items, int coun
             WORD mx = msg->MouseX;
             WORD my = msg->MouseY;
             ReplyMsg(reinterpret_cast<struct Message*>(msg));
-            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+            if (cls == IDCMP_MOUSEMOVE) {
                 int cx = (mx - originX_) / 8;
                 int cy = (my - originY_) / charH_;
                 if (cx >= bx + 1 && cx < bx + bw - 1 && cy >= by + 2 && cy < by + 2 + count) {
-                    return cy - (by + 2);
+                    int newSel = cy - (by + 2);
+                    if (newSel != sel) {
+                        int oldSel = sel;
+                        sel = newSel;
+                        drawRow(oldSel);
+                        drawRow(sel);
+                    }
                 }
-                return -1;
-            }
-            if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
-                if (code == RAW_ESC || code == RAW_F10) return -1;
-                if (code == RAW_RETURN || code == RAW_ENTER) return sel;
-                if (code == RAW_UP && sel > 0) { --sel; redraw(); }
-                if (code == RAW_DOWN && sel + 1 < count) { ++sel; redraw(); }
+            } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                int cx = (mx - originX_) / 8;
+                int cy = (my - originY_) / charH_;
+                if (cx >= bx + 1 && cx < bx + bw - 1 && cy >= by + 2 && cy < by + 2 + count) {
+                    result = cy - (by + 2);
+                }
+                ReportMouse(FALSE, window_);
+                return result;
+            } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+                if (code == RAW_ESC || code == RAW_F10) { ReportMouse(FALSE, window_); return -1; }
+                if (code == RAW_RETURN || code == RAW_ENTER) { ReportMouse(FALSE, window_); return sel; }
+                if (code == RAW_UP && sel > 0) { int old = sel--; drawRow(old); drawRow(sel); }
+                if (code == RAW_DOWN && sel + 1 < count) { int old = sel++; drawRow(old); drawRow(sel); }
             }
         }
     }
@@ -1201,6 +1501,20 @@ void AmigaUI::RefreshPanel(AppState& app, int idx) {
     PanelState& p = app.panels[idx];
     fullRedraw_ = true;
     char err[128] = "";
+    if (p.lhaActive) {
+        char base[128];
+        fs::BaseName(p.lhaArchivePath, base, sizeof(base));
+        snprintf(p.path, sizeof(p.path), "lha:%s/%s", base, p.lhaSubPath);
+        if (!fs::ListLhaDirectory(p.lhaArchivePath, p.lhaSubPath, p.entries, err, sizeof(err))) {
+            SafeCopy(app.statusMsg, sizeof(app.statusMsg), err);
+        } else {
+            fs::SortEntries(p);
+            if (p.cursor >= static_cast<int>(p.entries.Size())) {
+                p.cursor = Max(0, static_cast<int>(p.entries.Size()) - 1);
+            }
+        }
+        return;
+    }
     if (p.ftpActive) {
         FtpConfig cfg = MakeFtpConfig(p);
         cfg.FormatUri(p.path, sizeof(p.path));
@@ -1223,6 +1537,46 @@ void AmigaUI::ActivateEntry(AppState& app) {
     PanelState& act = app.Active();
     const FileEntry* fe = act.CurrentEntry();
     if (!fe) return;
+
+    if (act.lhaActive) {
+        if (fe->isParent) {
+            if (!act.lhaSubPath[0]) {
+                act.lhaActive = false;
+                SafeCopy(act.path, sizeof(act.path), act.lhaReturnPath);
+                act.cursor = 0;
+                RefreshPanel(app, app.activePanel);
+            } else {
+                size_t slen = strlen(act.lhaSubPath);
+                if (slen > 0 && act.lhaSubPath[slen - 1] == '/') act.lhaSubPath[--slen] = '\0';
+                char* sl = strrchr(act.lhaSubPath, '/');
+                if (sl) sl[1] = '\0';
+                else act.lhaSubPath[0] = '\0';
+                act.cursor = 0;
+                RefreshPanel(app, app.activePanel);
+            }
+            return;
+        }
+        if (fe->isDir) {
+            if (strlen(act.lhaSubPath) + strlen(fe->name) + 2 < sizeof(act.lhaSubPath)) {
+                strcat(act.lhaSubPath, fe->name);
+                strcat(act.lhaSubPath, "/");
+            }
+            act.cursor = 0;
+            RefreshPanel(app, app.activePanel);
+            return;
+        }
+        char internal[512], err[128] = "";
+        snprintf(internal, sizeof(internal), "%s%s", act.lhaSubPath, fe->name);
+        if (!fs::ExtractLhaSingle(act.lhaArchivePath, internal, "T:", err, sizeof(err))) {
+            ShowMessage("LHA Extract Error", err, fe->name);
+        } else {
+            char tmpFile[512];
+            fs::JoinPath("T:", fe->name, tmpFile, sizeof(tmpFile));
+            RunViewerLoop(tmpFile);
+            DeleteFile(tmpFile);
+        }
+        return;
+    }
 
     if (act.ftpActive) {
         if (fe->isParent) {
@@ -1297,12 +1651,20 @@ void AmigaUI::ActivateEntry(AppState& app) {
         const char* ext = fe->Extension();
         bool isLha = (StrCaseCmp(ext, "lha") == 0 || StrCaseCmp(ext, "lzh") == 0);
         bool isLzx = (StrCaseCmp(ext, "lzx") == 0);
-        if ((isLha || isLzx) && !fs::IsVolumesView(app.Inactive().path)) {
+        if (isLha) {
+            act.lhaActive = true;
+            SafeCopy(act.lhaReturnPath, sizeof(act.lhaReturnPath), act.path);
+            SafeCopy(act.lhaArchivePath, sizeof(act.lhaArchivePath), full);
+            act.lhaSubPath[0] = '\0';
+            act.cursor = 0;
+            RefreshPanel(app, app.activePanel);
+            return;
+        }
+        if (isLzx && !fs::IsVolumesView(app.Inactive().path)) {
             if (PromptConfirm("Extract Archive", "Extract to opposite panel?", fe->name)) {
                 char cmd[768];
                 char err[128];
-                snprintf(cmd, sizeof(cmd), "%s x \"%s\" \"%s\"",
-                         isLha ? "lha" : "lzx", full, app.Inactive().path);
+                snprintf(cmd, sizeof(cmd), "lzx x \"%s\" \"%s\"", full, app.Inactive().path);
                 if (!fs::RunAmigaCommand(cmd, app.Inactive().path, err, sizeof(err))) {
                     SafeCopy(app.statusMsg, sizeof(app.statusMsg), err);
                 } else {
@@ -1312,6 +1674,16 @@ void AmigaUI::ActivateEntry(AppState& app) {
             }
         }
         RunViewerLoop(full);
+    } else if ((fe->protection & FIBF_SCRIPT) != 0) {
+        if (PromptConfirm("Execute Script", "Run AmigaDOS script?", fe->name)) {
+            char cmd[600], err[128];
+            snprintf(cmd, sizeof(cmd), "Execute \"%s\"", full);
+            if (!fs::RunAmigaCommand(cmd, act.path, err, sizeof(err))) {
+                SafeCopy(app.statusMsg, sizeof(app.statusMsg), err);
+            }
+            RefreshPanel(app, 0);
+            RefreshPanel(app, 1);
+        }
     } else if (fe->kind == EntryKind::Executable) {
         if (PromptConfirm("Execute", "Run program / script?", fe->name)) {
             char err[128];
@@ -1374,9 +1746,13 @@ void AmigaUI::ActionUserMenu(AppState& app) {
         "7. Protection attributes (HSPARWED)",
         "8. Calculate directory size (Space)",
         "9. Connect to FTP server (Ctrl+K)",
-        "0. Target = Source (sync inactive pane)"
+        "0. Target = Source (sync inactive pane)",
+        "A. Make Assign from current directory",
+        "B. Edit S:Startup-Sequence",
+        "C. Edit S:User-Startup",
+        "D. Save Setup (ENVARC:mcx.prefs)"
     };
-    int choice = ShowMenuModal("User Menu (F2)", items, 10, 0);
+    int choice = ShowMenuModal("User Menu (F2)", items, 14, 0);
     switch (choice) {
         case 0: ActionMoveOrRename(app, true); break;
         case 1: ActionMultiRename(app); break;
@@ -1403,6 +1779,13 @@ void AmigaUI::ActionUserMenu(AppState& app) {
         }
         case 8: ActionConnectFtp(app); break;
         case 9: ActionSyncPanes(app); break;
+        case 10: ActionAssign(app); break;
+        case 11: RunEditorLoop("S:Startup-Sequence"); break;
+        case 12: RunEditorLoop("S:User-Startup"); break;
+        case 13:
+            fs::SavePrefs(app);
+            SafeCopy(app.statusMsg, sizeof(app.statusMsg), "Saved setup to ENVARC:mcx.prefs");
+            break;
         default: break;
     }
 }
@@ -1552,6 +1935,115 @@ void AmigaUI::ActionPackLha(AppState& app) {
     }
 }
 
+void AmigaUI::ActionUnpackArchive(AppState& app) {
+    PanelState& act = app.Active();
+    if (act.ftpActive || fs::IsVolumesView(act.path)) return;
+    const FileEntry* cur = act.CurrentEntry();
+    if (!cur || cur->isDir || cur->isParent || cur->isVolume) return;
+
+    const char* dot = strrchr(cur->name, '.');
+    bool isLha = dot && (StrCaseCmp(dot, ".lha") == 0 || StrCaseCmp(dot, ".lzh") == 0);
+    bool isLzx = dot && (StrCaseCmp(dot, ".lzx") == 0);
+    if (!isLha && !isLzx) {
+        ShowMessage("Unpack Archive", "Select a .lha/.lzh or .lzx file:", cur->name);
+        return;
+    }
+
+    char dstDir[512];
+    SafeCopy(dstDir, sizeof(dstDir),
+             (!app.Inactive().ftpActive && !fs::IsVolumesView(app.Inactive().path))
+                 ? app.Inactive().path : act.path);
+    if (!PromptInput("Unpack Archive (Alt+F9)", "Extract to directory:", dstDir, sizeof(dstDir))) return;
+
+    char srcArch[512];
+    fs::JoinPath(act.path, cur->name, srcArch, sizeof(srcArch));
+    char cmd[768];
+    if (isLha) {
+        snprintf(cmd, sizeof(cmd), "lha x \"%s\" \"%s\"", srcArch, dstDir);
+    } else {
+        snprintf(cmd, sizeof(cmd), "lzx x \"%s\" \"%s\"", srcArch, dstDir);
+    }
+    char err[128] = "";
+    if (!fs::RunAmigaCommand(cmd, dstDir, err, sizeof(err))) {
+        ShowMessage("Unpack Error", err, cur->name);
+    } else {
+        snprintf(app.statusMsg, sizeof(app.statusMsg), "Extracted: %s", cur->name);
+        RefreshPanel(app, 0);
+        RefreshPanel(app, 1);
+    }
+}
+
+void AmigaUI::ActionDriveSelect(AppState& app, int panelIdx) {
+    static const char* const kDrives[] = {
+        "<Volumes & Assigns>",
+        "SYS:",
+        "RAM:",
+        "DF0:",
+        "DF1:",
+        "DH0:",
+        "C:",
+        "S:",
+        "LIBS:",
+        "ENVARC:"
+    };
+    int choice = ShowMenuModal(panelIdx == 0 ? "Left Drive (Alt+F1)" : "Right Drive (Alt+F2)",
+                               kDrives, 10, 0);
+    if (choice < 0) return;
+    PanelState& p = app.panels[panelIdx];
+    p.ftpActive = false;
+    if (choice == 0) p.path[0] = '\0';
+    else SafeCopy(p.path, sizeof(p.path), kDrives[choice]);
+    p.cursor = 0;
+    app.activePanel = panelIdx;
+    RefreshPanel(app, panelIdx);
+}
+
+void AmigaUI::ActionQuickSearch(AppState& app) {
+    PanelState& act = app.Active();
+    if (act.entries.Empty()) return;
+    char prefix[64] = "";
+    if (!PromptInput("Quick Search (Ctrl+S)", "Jump to name starting with:", prefix, sizeof(prefix))) return;
+    if (!prefix[0]) return;
+    size_t plen = strlen(prefix);
+    for (size_t i = 0; i < act.entries.Size(); ++i) {
+        if (StrNCaseCmp(act.entries[i].name, prefix, plen) == 0) {
+            act.cursor = static_cast<int>(i);
+            return;
+        }
+    }
+    for (size_t i = 0; i < act.entries.Size(); ++i) {
+        if (StrCaseStr(act.entries[i].name, prefix) != nullptr) {
+            act.cursor = static_cast<int>(i);
+            return;
+        }
+    }
+    snprintf(app.statusMsg, sizeof(app.statusMsg), "Not found: %s", prefix);
+}
+
+void AmigaUI::ActionAssign(AppState& app) {
+    PanelState& act = app.Active();
+    if (act.ftpActive || act.lhaActive || fs::IsVolumesView(act.path)) {
+        ShowMessage("Make Assign", "Open a local directory first.");
+        return;
+    }
+    char name[64] = "WORK:";
+    if (!PromptInput("Make Assign", "Assign name (e.g. WORK:):", name, sizeof(name)) || !name[0]) return;
+    size_t len = strlen(name);
+    if (name[len - 1] != ':' && len + 1 < sizeof(name)) {
+        name[len] = ':';
+        name[len + 1] = '\0';
+    }
+    char cmd[640], err[128] = "";
+    snprintf(cmd, sizeof(cmd), "Assign %s \"%s\"", name, act.path);
+    if (!fs::RunAmigaCommand(cmd, act.path, err, sizeof(err))) {
+        ShowMessage("Assign Error", err);
+    } else {
+        snprintf(app.statusMsg, sizeof(app.statusMsg), "Assigned %s -> %s", name, act.path);
+        RefreshPanel(app, 0);
+        RefreshPanel(app, 1);
+    }
+}
+
 void AmigaUI::ActionSyncPanes(AppState& app) {
     PanelState& act = app.Active();
     PanelState& inact = app.Inactive();
@@ -1581,6 +2073,24 @@ void AmigaUI::ActionView(AppState& app) {
         ShowMessage(fe->name, info, counts);
         return;
     }
+    if (IsInfoFile(full) && IconBase) {
+        RunIconEditorLoop(full, true);
+        return;
+    }
+    if (IsModFile(full)) {
+        ModInfo mod;
+        if (ParseModFile(full, mod)) {
+            RunModViewerLoop(full);
+            return;
+        }
+    }
+    if (IsIlbmFile(full)) {
+        IlbmInfo ilbm;
+        if (ParseIlbmFile(full, ilbm)) {
+            RunIlbmViewerLoop(full);
+            return;
+        }
+    }
     RunViewerLoop(full);
 }
 
@@ -1591,6 +2101,11 @@ void AmigaUI::ActionEdit(AppState& app, bool createNew) {
     char target[512];
     if (!createNew && fe && !fe->isDir && !fe->isParent && !fe->isVolume) {
         fs::JoinPath(act.path, fe->name, target, sizeof(target));
+        if (IsInfoFile(target) && IconBase) {
+            RunIconEditorLoop(target, false);
+            RefreshPanel(app, app.activePanel);
+            return;
+        }
     } else {
         char nameBuf[112] = "newfile.txt";
         if (!PromptInput(createNew ? "New File (Shift+F4)" : "Edit / New File",
@@ -1642,6 +2157,51 @@ void AmigaUI::ActionCopy(AppState& app) {
     PanelState& inact = app.Inactive();
     if (fs::IsVolumesView(act.path) || fs::IsVolumesView(inact.path)) {
         ShowMessage("Copy", "Cannot copy to/from Volumes list.");
+        return;
+    }
+
+    if (act.lhaActive) {
+        if (inact.ftpActive || inact.lhaActive) {
+            ShowMessage("Copy", "Cannot copy directly from LHA to virtual panel.");
+            return;
+        }
+        char dstDir[512];
+        SafeCopy(dstDir, sizeof(dstDir), inact.path);
+        if (!PromptInput("Extract from LHA (F5)", "Destination directory:", dstDir, sizeof(dstDir))) return;
+
+        char err[128] = "";
+        int copied = 0;
+        int selCount = act.SelectedCount();
+        auto extractOne = [&](const FileEntry& fe) -> bool {
+            if (fe.isParent || fe.isVolume) return true;
+            char internal[512];
+            if (fe.isDir) {
+                snprintf(internal, sizeof(internal), "%s%s/#?", act.lhaSubPath, fe.name);
+            } else {
+                snprintf(internal, sizeof(internal), "%s%s", act.lhaSubPath, fe.name);
+            }
+            if (!fs::ExtractLhaSingle(act.lhaArchivePath, internal, dstDir, err, sizeof(err))) return false;
+            ++copied;
+            return true;
+        };
+
+        if (selCount > 0) {
+            for (size_t i = 0; i < act.entries.Size(); ++i) {
+                if (!act.entries[i].selected) continue;
+                if (!extractOne(act.entries[i])) {
+                    ShowMessage("LHA Extract Error", err, act.entries[i].name);
+                    break;
+                }
+                act.entries[i].selected = false;
+            }
+        } else {
+            const FileEntry* fe = act.CurrentEntry();
+            if (fe && !extractOne(*fe)) {
+                ShowMessage("LHA Extract Error", err, fe->name);
+            }
+        }
+        if (copied > 0) snprintf(app.statusMsg, sizeof(app.statusMsg), "Extracted %d item(s).", copied);
+        RefreshPanel(app, 1 - app.activePanel);
         return;
     }
 
@@ -1996,7 +2556,8 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
         "Open AmigaShell (Ctrl+O)",
         "Directory Hotlist (Ctrl+D)",
         "Swap Panels (Ctrl+U)",
-        "Target = Source"
+        "Target = Source",
+        "Make Assign..."
     };
     static const char* const optItems[] = {
         "Sort Active: Name",
@@ -2004,7 +2565,8 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
         "Sort Active: Size",
         "Sort Active: Date",
         "Reverse Sort Order",
-        "Help & Shortcuts (F1)"
+        "Help & Shortcuts (F1)",
+        "Save Setup (ENVARC:)"
     };
     static const char* const rightItems[] = {
         "Sort by Name",
@@ -2028,13 +2590,24 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
     static const MenuDef kMenus[5] = {
         { 1,  "Left",    leftItems,  10 },
         { 8,  "File",    fileItems,  12 },
-        { 15, "Command", cmdItems,   9  },
-        { 25, "Options", optItems,   6  },
+        { 15, "Command", cmdItems,   10 },
+        { 25, "Options", optItems,   7  },
         { 35, "Right",   rightItems, 10 }
     };
 
     int cat = Clamp(initialMenu, 0, 4);
     int sel = 0;
+
+    auto drawItem = [&](int i) {
+        const MenuDef& m = kMenus[cat];
+        if (i < 0 || i >= m.count) return;
+        int bw = 32;
+        int bx = Min(m.colX, cols_ - bw);
+        int by = 1;
+        UBYTE bg = (i == sel) ? PEN_CURSOR : PEN_POPUP;
+        UBYTE fg = (i == sel) ? PEN_YELLOW : PEN_WHITE;
+        DrawTextAt(bx + 1, by + 1 + i, m.items[i], bw - 2, fg, bg);
+    };
 
     auto drawDropdown = [&]() {
         fullRedraw_ = true;
@@ -2048,14 +2621,11 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
         int bx = Min(m.colX, cols_ - bw);
         int by = 1;
         DrawBox(bx, by, bw, bh, PEN_CYAN, PEN_POPUP, nullptr);
-        for (int i = 0; i < m.count; ++i) {
-            UBYTE bg = (i == sel) ? PEN_CURSOR : PEN_POPUP;
-            UBYTE fg = (i == sel) ? PEN_YELLOW : PEN_WHITE;
-            DrawTextAt(bx + 1, by + 1 + i, m.items[i], bw - 2, fg, bg);
-        }
+        for (int i = 0; i < m.count; ++i) drawItem(i);
     };
 
     drawDropdown();
+    ReportMouse(TRUE, window_);
 
     int chosenCat = -1;
     int chosenItem = -1;
@@ -2071,6 +2641,7 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
 
             if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
                 if (code == RAW_ESC || code == RAW_F9 || code == RAW_F10) {
+                    ReportMouse(FALSE, window_);
                     fullRedraw_ = true;
                     return;
                 }
@@ -2083,15 +2654,41 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
                     sel = 0;
                     drawDropdown();
                 } else if (code == RAW_UP && sel > 0) {
-                    --sel;
-                    drawDropdown();
+                    int old = sel--;
+                    drawItem(old);
+                    drawItem(sel);
                 } else if (code == RAW_DOWN && sel + 1 < kMenus[cat].count) {
-                    ++sel;
-                    drawDropdown();
+                    int old = sel++;
+                    drawItem(old);
+                    drawItem(sel);
                 } else if (code == RAW_RETURN || code == RAW_ENTER) {
                     chosenCat = cat;
                     chosenItem = sel;
                     break;
+                }
+            } else if (cls == IDCMP_MOUSEMOVE) {
+                int cx = (mx - originX_) / 8;
+                int cy = (my - originY_) / charH_;
+                const MenuDef& m = kMenus[cat];
+                int bw = 32;
+                int bh = m.count + 2;
+                int bx = Min(m.colX, cols_ - bw);
+                int by = 1;
+                if (cy == 0 && cx >= 0 && cx < 44) {
+                    int newCat = (cx < 8) ? 0 : (cx < 15) ? 1 : (cx < 25) ? 2 : (cx < 35) ? 3 : 4;
+                    if (newCat != cat) {
+                        cat = newCat;
+                        sel = 0;
+                        drawDropdown();
+                    }
+                } else if (cx >= bx + 1 && cx < bx + bw - 1 && cy >= by + 1 && cy < by + bh - 1) {
+                    int newSel = cy - (by + 1);
+                    if (newSel != sel) {
+                        int old = sel;
+                        sel = newSel;
+                        drawItem(old);
+                        drawItem(sel);
+                    }
                 }
             } else if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
                 int cx = (mx - originX_) / 8;
@@ -2113,6 +2710,7 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
                     chosenItem = cy - (by + 1);
                     break;
                 } else {
+                    ReportMouse(FALSE, window_);
                     fullRedraw_ = true;
                     return;
                 }
@@ -2121,6 +2719,7 @@ void AmigaUI::ActionTopMenu(AppState& app, int initialMenu) {
         if (chosenCat >= 0) break;
     }
 
+    ReportMouse(FALSE, window_);
     fullRedraw_ = true;
     ExecuteMenuAction(app, chosenCat, chosenItem);
 }
@@ -2204,6 +2803,7 @@ void AmigaUI::ExecuteMenuAction(AppState& app, int chosenCat, int chosenItem) {
                 break;
             }
             case 8: ActionSyncPanes(app); break;
+            case 9: ActionAssign(app); break;
         }
     } else if (chosenCat == 3) {
         PanelState& act = app.Active();
@@ -2214,6 +2814,10 @@ void AmigaUI::ExecuteMenuAction(AppState& app, int chosenCat, int chosenItem) {
             case 3: act.sortMode = SortMode::Date; fs::SortEntries(act); break;
             case 4: act.sortAsc = !act.sortAsc; fs::SortEntries(act); break;
             case 5: ActionHelp(); break;
+            case 6:
+                fs::SavePrefs(app);
+                SafeCopy(app.statusMsg, sizeof(app.statusMsg), "Saved setup to ENVARC:mcx.prefs");
+                break;
         }
     }
 }
@@ -2326,21 +2930,92 @@ void AmigaUI::ActionAttributes(AppState& app) {
     const FileEntry* fe = act.CurrentEntry();
     if (!fe || fe->isParent || fe->isVolume) return;
 
-    char protStr[16];
-    FormatProtection(fe->protection, protStr, sizeof(protStr));
-    if (!PromptInput("Attributes (HSPARWED)", "Toggle bits (e.g. -s-arwed):", protStr, sizeof(protStr))) return;
+    LONG prot = fe->protection;
+    static const char* const kBitNames[8] = {
+        "[H] Hold", "[S] Script", "[P] Pure", "[A] Archive",
+        "[R] Read", "[W] Write",  "[E] Exec", "[D] Delete"
+    };
+    static const LONG kBitMask[8] = {
+        FIBF_HOLD, FIBF_SCRIPT, FIBF_PURE, FIBF_ARCHIVE,
+        FIBF_READ, FIBF_WRITE,  FIBF_EXECUTE, FIBF_DELETE
+    };
+    // Bits H,S,P,A are active-high; R,W,E,D are active-low in AmigaDOS
+    auto isSet = [&](int idx) -> bool {
+        return (idx < 4) ? ((prot & kBitMask[idx]) != 0) : ((prot & kBitMask[idx]) == 0);
+    };
+    auto toggleBit = [&](int idx) {
+        prot ^= kBitMask[idx];
+    };
 
-    LONG prot = FIBF_READ | FIBF_WRITE | FIBF_EXECUTE | FIBF_DELETE;
-    for (int i = 0; protStr[i]; ++i) {
-        char c = ToLowerChar(protStr[i]);
-        if (c == 'h') prot |= FIBF_HOLD;
-        else if (c == 's') prot |= FIBF_SCRIPT;
-        else if (c == 'p') prot |= FIBF_PURE;
-        else if (c == 'a') prot |= FIBF_ARCHIVE;
-        else if (c == 'r') prot &= ~FIBF_READ;
-        else if (c == 'w') prot &= ~FIBF_WRITE;
-        else if (c == 'e') prot &= ~FIBF_EXECUTE;
-        else if (c == 'd') prot &= ~FIBF_DELETE;
+    int bw = 48;
+    int bh = 11;
+    int bx = (cols_ - bw) / 2;
+    int by = (rows_ - bh) / 2;
+    int saveX = bx + bw / 2 - 13;
+    int cancelX = bx + bw / 2 + 2;
+    int btnY = by + bh - 2;
+
+    auto redraw = [&]() {
+        DrawBox(bx, by, bw, bh, PEN_CYAN, PEN_POPUP, "Attributes (HSPARWED)");
+        DrawTextAt(bx + 2, by + 2, fe->name, bw - 4, PEN_YELLOW, PEN_POPUP);
+        for (int i = 0; i < 8; ++i) {
+            int col = i % 2;
+            int row = i / 2;
+            int cx = bx + 3 + col * 21;
+            int cy = by + 4 + row;
+            char lbl[22];
+            snprintf(lbl, sizeof(lbl), "[%c] %s", isSet(i) ? 'X' : ' ', kBitNames[i]);
+            DrawTextAt(cx, cy, lbl, 19, isSet(i) ? PEN_GREEN : PEN_MUTED, PEN_POPUP);
+        }
+        DrawButton(saveX, btnY, 11, "Save", true, false);
+        DrawButton(cancelX, btnY, 11, "Cancel", false, false);
+    };
+    redraw();
+
+    bool doSave = false;
+    while (true) {
+        WaitPort(window_->UserPort);
+        struct IntuiMessage* msg;
+        while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
+            ULONG cls = msg->Class;
+            UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
+            char ch = 0;
+            bool hasCh = (cls == IDCMP_RAWKEY) ? TranslateKey(msg, ch) : false;
+            ReplyMsg(reinterpret_cast<struct Message*>(msg));
+
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (HitButton(mx, my, saveX, btnY, 11)) { doSave = true; break; }
+                if (HitButton(mx, my, cancelX, btnY, 11)) { return; }
+                int cx = (mx - originX_) / 8;
+                int cy = (my - originY_) / charH_;
+                if (cy >= by + 4 && cy < by + 8) {
+                    int row = cy - (by + 4);
+                    int col = (cx >= bx + 24) ? 1 : 0;
+                    int idx = row * 2 + col;
+                    if (idx >= 0 && idx < 8) {
+                        toggleBit(idx);
+                        redraw();
+                    }
+                }
+            } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+                if (code == RAW_ESC) return;
+                if (code == RAW_RETURN || code == RAW_ENTER) { doSave = true; break; }
+                if (hasCh) {
+                    char lc = ToLowerChar(ch);
+                    const char* keys = "hsparwed";
+                    for (int i = 0; i < 8; ++i) {
+                        if (lc == keys[i]) {
+                            toggleBit(i);
+                            redraw();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (doSave) break;
     }
 
     char full[512], err[128];
@@ -2352,16 +3027,45 @@ void AmigaUI::ActionAttributes(AppState& app) {
     }
 }
 
-void AmigaUI::ActionHotlist(AppState& app) {
-    const char* items[AppState::kMaxHotlist + 1];
-    items[0] = "<Volumes & Assigns>";
-    for (int i = 0; i < app.hotlistCount; ++i) items[i + 1] = app.hotlist[i];
+static void SaveHotlistFile(const AppState& app) {
+    BPTR fh = Open("ENVARC:mcx.hotlist", MODE_NEWFILE);
+    if (!fh) return;
+    for (int i = 0; i < app.hotlistCount; ++i) {
+        FPuts(fh, app.hotlist[i]);
+        FPutC(fh, '\n');
+    }
+    Close(fh);
+}
 
-    int choice = ShowMenuModal("Hotlist & Volumes (Ctrl+D)", items, app.hotlistCount + 1, 0);
+void AmigaUI::ActionHotlist(AppState& app) {
+    const char* items[AppState::kMaxHotlist + 3];
+    items[0] = "<Add current directory>";
+    items[1] = "<Volumes & Assigns>";
+    for (int i = 0; i < app.hotlistCount; ++i) items[i + 2] = app.hotlist[i];
+
+    int choice = ShowMenuModal("Hotlist & Volumes (Ctrl+D)", items, app.hotlistCount + 2, 1);
     if (choice < 0) return;
+
     PanelState& act = app.Active();
-    if (choice == 0) act.path[0] = '\0';
-    else SafeCopy(act.path, sizeof(act.path), app.hotlist[choice - 1]);
+    if (choice == 0) {
+        if (act.path[0] && app.hotlistCount < AppState::kMaxHotlist) {
+            bool exists = false;
+            for (int i = 0; i < app.hotlistCount; ++i) {
+                if (StrCaseCmp(app.hotlist[i], act.path) == 0) { exists = true; break; }
+            }
+            if (!exists) {
+                SafeCopy(app.hotlist[app.hotlistCount++], 256, act.path);
+                SaveHotlistFile(app);
+                snprintf(app.statusMsg, sizeof(app.statusMsg), "Added to hotlist: %s", act.path);
+            }
+        }
+        return;
+    }
+    if (choice == 1) {
+        act.path[0] = '\0';
+    } else {
+        SafeCopy(act.path, sizeof(act.path), app.hotlist[choice - 2]);
+    }
     act.cursor = 0;
     RefreshPanel(app, app.activePanel);
 }
@@ -2496,7 +3200,7 @@ void AmigaUI::RunViewerLoop(const char* path) {
         }
 
         DrawTextAt(0, rows_ - 1,
-                   " [Up/Dn/PgUp/PgDn] Scroll   [H/F4] Hex/Text   [/] Search   [Esc/F3/F10] Close",
+                   " [Up/Dn/Space] Scroll  [H/F4] Hex  [W] Wrap  [G] Goto  [/] Find  [Esc/F3] Close",
                    cols_, PEN_BG_BAR, PEN_CURSOR);
     };
     draw();
@@ -2525,6 +3229,25 @@ void AmigaUI::RunViewerLoop(const char* path) {
                     viewer_.hexMode = !viewer_.hexMode;
                     viewer_.scrollLine = 0;
                     viewer_.RebuildLines(cols_ - 2);
+                    draw();
+                } else if (code == RAW_F2 || (hasCh && (ch == 'w' || ch == 'W'))) {
+                    viewer_.wrapMode = !viewer_.wrapMode;
+                    viewer_.scrollLine = 0;
+                    viewer_.RebuildLines(cols_ - 2);
+                    draw();
+                } else if (code == RAW_F5 || (hasCh && (ch == 'g' || ch == 'G'))) {
+                    char buf[24] = "";
+                    if (PromptInput(viewer_.hexMode ? "Goto Hex Offset" : "Goto Line",
+                                    viewer_.hexMode ? "Hex offset (e.g. 1A0):" : "Line number (1..N):",
+                                    buf, sizeof(buf)) && buf[0]) {
+                        if (viewer_.hexMode) {
+                            unsigned long off = strtoul(buf, nullptr, 16);
+                            viewer_.scrollLine = Clamp<int>(static_cast<int>(off / 16), 0, Max(0, viewer_.totalLines - 1));
+                        } else {
+                            int ln = atoi(buf);
+                            viewer_.scrollLine = Clamp(ln - 1, 0, Max(0, viewer_.totalLines - 1));
+                        }
+                    }
                     draw();
                 } else if (hasCh && ch == '/') {
                     if (PromptInput("Lister Search", "Find text:", viewer_.searchQuery, sizeof(viewer_.searchQuery))) {
@@ -2582,17 +3305,20 @@ void AmigaUI::RunEditorLoop(const char* path) {
             DrawTextAt(curScreenX, curScreenY, cs, 1, PEN_BG_BAR, PEN_YELLOW);
         }
 
-        DrawTextAt(0, rows_ - 1, " [F2] Save    [Arrows] Move    [Esc / F10] Exit",
+        DrawTextAt(0, rows_ - 1, " [F2] Save   [F7] Find   [Ctrl+G] Goto Line   [Esc/F10] Exit",
                    cols_, PEN_BG_BAR, PEN_CURSOR);
     };
     draw();
 
+    char edQuery[64] = "";
     while (true) {
         WaitPort(window_->UserPort);
         struct IntuiMessage* msg;
         while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
             ULONG cls = msg->Class;
             UWORD code = msg->Code;
+            UWORD qual = msg->Qualifier;
+            bool ctrl = (qual & IEQUALIFIER_CONTROL) != 0;
             char ch = 0;
             bool hasCh = (cls == IDCMP_RAWKEY) ? TranslateKey(msg, ch) : false;
             ReplyMsg(reinterpret_cast<struct Message*>(msg));
@@ -2606,6 +3332,28 @@ void AmigaUI::RunEditorLoop(const char* path) {
                     draw();
                 } else if (code == RAW_F2) {
                     if (!editor_.Save(err, sizeof(err))) ShowMessage("Save Error", err);
+                    draw();
+                } else if (code == RAW_F7 || (ctrl && hasCh && ToLowerChar(ch) == 'f')) {
+                    if (PromptInput("Editor Find (F7)", "Search text:", edQuery, sizeof(edQuery)) && edQuery[0]) {
+                        size_t totalL = editor_.lines.Size();
+                        for (size_t off = 0; off < totalL; ++off) {
+                            size_t r = (static_cast<size_t>(editor_.cursorRow) + 1 + off) % totalL;
+                            const char* hit = StrCaseStr(editor_.lines[r].text, edQuery);
+                            if (hit) {
+                                editor_.cursorRow = static_cast<int>(r);
+                                editor_.cursorCol = static_cast<int>(hit - editor_.lines[r].text);
+                                break;
+                            }
+                        }
+                    }
+                    draw();
+                } else if (ctrl && hasCh && ToLowerChar(ch) == 'g') {
+                    char lbuf[16] = "";
+                    if (PromptInput("Goto Line (Ctrl+G)", "Line number:", lbuf, sizeof(lbuf)) && lbuf[0]) {
+                        int ln = atoi(lbuf);
+                        editor_.cursorRow = Clamp(ln - 1, 0, Max(0, static_cast<int>(editor_.lines.Size()) - 1));
+                        editor_.cursorCol = 0;
+                    }
                     draw();
                 } else if (code == RAW_UP && editor_.cursorRow > 0) {
                     --editor_.cursorRow;
@@ -2633,6 +3381,442 @@ void AmigaUI::RunEditorLoop(const char* path) {
                 } else if (hasCh && ch >= 32 && ch < 127) {
                     editor_.InsertChar(ch);
                     draw();
+                }
+            }
+        }
+    }
+}
+
+void AmigaUI::RunModViewerLoop(const char* path) {
+    fullRedraw_ = true;
+    ModInfo mod;
+    if (!ParseModFile(path, mod)) {
+        RunViewerLoop(path);
+        return;
+    }
+    int scroll = 0;
+    int listRows = Max(6, rows_ - 8);
+    int btnY = rows_ - 2;
+
+    auto draw = [&]() {
+        FillRectChars(0, 0, cols_, rows_, PEN_PANEL_INACT);
+        char hdr[96];
+        snprintf(hdr, sizeof(hdr), " ProTracker MOD: %s ", path);
+        DrawTextAt(0, 0, hdr, cols_, PEN_WHITE, PEN_CURSOR);
+
+        DrawBox(1, 1, cols_ - 2, 4, PEN_BORDER, PEN_PANEL_INACT, "Module Info");
+        char info[80];
+        snprintf(info, sizeof(info), "Title: %-20s   Format: %s (%d channels)   Song Len: %d",
+                 mod.title, mod.tag, mod.channels, mod.songLen);
+        DrawTextAt(3, 2, info, cols_ - 6, PEN_YELLOW, PEN_PANEL_INACT);
+        DrawTextAt(3, 3, "31 Instrument Samples (Up/Down to scroll):", cols_ - 6, PEN_CYAN, PEN_PANEL_INACT);
+
+        DrawBox(1, 5, cols_ - 2, listRows + 2, PEN_CYAN, PEN_PANEL_INACT, "Sample Table");
+        for (int r = 0; r < listRows; ++r) {
+            int s = scroll + r;
+            if (s >= 31) break;
+            char line[64];
+            snprintf(line, sizeof(line), " %02d. %-22.22s   %7lu bytes",
+                     s + 1, mod.samples[s].name, static_cast<unsigned long>(mod.samples[s].bytes));
+            DrawTextAt(3, 6 + r, line, cols_ - 6,
+                       mod.samples[s].bytes > 0 ? PEN_WHITE : PEN_MUTED, PEN_PANEL_INACT);
+        }
+
+        FillRectChars(0, btnY - 1, cols_, 3, PEN_BG_BAR);
+        DrawButton(2, btnY, 12, "Hex (F3)", true, false);
+        DrawButton(16, btnY, 13, "Close (Esc)", false, false);
+    };
+    draw();
+
+    while (true) {
+        WaitPort(window_->UserPort);
+        struct IntuiMessage* msg;
+        while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
+            ULONG cls = msg->Class;
+            UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
+            ReplyMsg(reinterpret_cast<struct Message*>(msg));
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (HitButton(mx, my, 2, btnY, 12)) { RunViewerLoop(path); return; }
+                if (HitButton(mx, my, 16, btnY, 13)) return;
+            } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+                if (code == RAW_ESC || code == RAW_F10) return;
+                if (code == RAW_F3) { RunViewerLoop(path); return; }
+                if (code == RAW_UP && scroll > 0) { --scroll; draw(); }
+                if (code == RAW_DOWN && scroll + listRows < 31) { ++scroll; draw(); }
+            }
+        }
+    }
+}
+
+void AmigaUI::RunIlbmViewerLoop(const char* path) {
+    fullRedraw_ = true;
+    IlbmInfo ilbm;
+    if (!ParseIlbmFile(path, ilbm)) {
+        RunViewerLoop(path);
+        return;
+    }
+
+    int bw = 56;
+    int bh = 10;
+    int bx = (cols_ - bw) / 2;
+    int by = (rows_ - bh) / 2;
+    int mvX = bx + 3;
+    int hexX = bx + 22;
+    int closeX = bx + 38;
+    int btnY = by + bh - 2;
+
+    DrawBox(bx, by, bw, bh, PEN_CYAN, PEN_POPUP, "IFF ILBM Image");
+    char line[64];
+    DrawTextAt(bx + 2, by + 2, path, bw - 4, PEN_WHITE, PEN_POPUP);
+    snprintf(line, sizeof(line), "Dimensions:  %u x %u px", ilbm.width, ilbm.height);
+    DrawTextAt(bx + 2, by + 4, line, bw - 4, PEN_YELLOW, PEN_POPUP);
+    snprintf(line, sizeof(line), "Bitplanes:   %u (%lu colors)   Pack: %s",
+             ilbm.planes, static_cast<unsigned long>(ilbm.colors),
+             ilbm.compression ? "ByteRun1" : "None");
+    DrawTextAt(bx + 2, by + 5, line, bw - 4, PEN_GREEN, PEN_POPUP);
+
+    DrawButton(mvX, btnY, 17, "MultiView (Enter)", true, false);
+    DrawButton(hexX, btnY, 14, "Hex (F3)", false, false);
+    DrawButton(closeX, btnY, 14, "Close (Esc)", false, false);
+
+    while (true) {
+        WaitPort(window_->UserPort);
+        struct IntuiMessage* msg;
+        while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
+            ULONG cls = msg->Class;
+            UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
+            ReplyMsg(reinterpret_cast<struct Message*>(msg));
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (HitButton(mx, my, mvX, btnY, 17)) {
+                    char cmd[600], err[128];
+                    snprintf(cmd, sizeof(cmd), "SYS:Utilities/MultiView \"%s\"", path);
+                    if (!fs::RunAmigaCommand(cmd, nullptr, err, sizeof(err))) {
+                        ShowMessage("MultiView Error", err);
+                    }
+                    return;
+                }
+                if (HitButton(mx, my, hexX, btnY, 14)) { RunViewerLoop(path); return; }
+                if (HitButton(mx, my, closeX, btnY, 14)) return;
+            } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+                if (code == RAW_ESC || code == RAW_F10) return;
+                if (code == RAW_F3) { RunViewerLoop(path); return; }
+                if (code == RAW_RETURN || code == RAW_ENTER) {
+                    char cmd[600], err[128];
+                    snprintf(cmd, sizeof(cmd), "SYS:Utilities/MultiView \"%s\"", path);
+                    if (!fs::RunAmigaCommand(cmd, nullptr, err, sizeof(err))) {
+                        ShowMessage("MultiView Error", err);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+}
+
+void AmigaUI::RunIconEditorLoop(const char* path, bool readOnly) {
+    fullRedraw_ = true;
+    char basePath[512];
+    StripInfoExt(path, basePath, sizeof(basePath));
+
+    struct DiskObject* dobj = GetDiskObject(const_cast<STRPTR>(basePath));
+    if (!dobj) {
+        if (readOnly) RunViewerLoop(path);
+        else RunEditorLoop(path);
+        return;
+    }
+
+    UBYTE iconType = dobj->do_Type;
+    LONG stackSize = dobj->do_StackSize;
+    char defaultTool[256];
+    SafeCopy(defaultTool, sizeof(defaultTool),
+             dobj->do_DefaultTool ? reinterpret_cast<const char*>(dobj->do_DefaultTool) : "");
+
+    static constexpr int kMaxTT = 32;
+    char ttBuf[kMaxTT][128];
+    int ttCount = 0;
+    if (dobj->do_ToolTypes) {
+        while (dobj->do_ToolTypes[ttCount] && ttCount < kMaxTT) {
+            SafeCopy(ttBuf[ttCount], sizeof(ttBuf[ttCount]),
+                     reinterpret_cast<const char*>(dobj->do_ToolTypes[ttCount]));
+            ++ttCount;
+        }
+    }
+
+    bool modified = false;
+    int sel = 0;
+    int scroll = 0;
+    int listTop = 6;
+    int listRows = Max(5, rows_ - 9);
+
+    auto totalRows = [&]() -> int { return 3 + ttCount; };
+
+    auto draw = [&]() {
+        FillRectChars(0, 0, cols_, rows_, PEN_PANEL_INACT);
+        char hdr[96];
+        snprintf(hdr, sizeof(hdr), " Icon (.info) %s: %s%s ",
+                 readOnly ? "Viewer" : "Editor", path, modified ? " *" : "");
+        DrawTextAt(0, 0, hdr, cols_, PEN_WHITE, PEN_CURSOR);
+
+        // Info summary & graphic preview box
+        DrawBox(1, 1, cols_ - 2, 4, PEN_BORDER, PEN_PANEL_INACT, "Workbench Icon");
+        char infoLine[64];
+        struct Image* img1 = reinterpret_cast<struct Image*>(dobj->do_Gadget.GadgetRender);
+        struct Image* img2 = reinterpret_cast<struct Image*>(dobj->do_Gadget.SelectRender);
+        snprintf(infoLine, sizeof(infoLine), "Dimensions: %dx%d px, Depth: %d",
+                 static_cast<int>(dobj->do_Gadget.Width),
+                 static_cast<int>(dobj->do_Gadget.Height),
+                 img1 ? static_cast<int>(img1->Depth) : 0);
+        DrawTextAt(3, 2, infoLine, cols_ - 24, PEN_CYAN, PEN_PANEL_INACT);
+        DrawTextAt(3, 3, "Use Up/Down + Enter or Click to edit fields", cols_ - 24, PEN_MUTED, PEN_PANEL_INACT);
+
+        if (img1 && img1->Height <= 3 * charH_ + 4) {
+            int px = originX_ + (cols_ - 16) * 8;
+            int py = originY_ + charH_ + 4;
+            DrawImage(rp_, img1, px, py);
+            if (img2 && (cols_ - 16) * 8 + img1->Width + 6 + img2->Width < cols_ * 8) {
+                DrawImage(rp_, img2, px + img1->Width + 6, py);
+            }
+        }
+
+        // Editable fields list
+        int total = totalRows();
+        if (sel >= total) sel = Max(0, total - 1);
+        if (sel < scroll) scroll = sel;
+        if (sel >= scroll + listRows) scroll = sel - listRows + 1;
+
+        DrawBox(1, listTop - 1, cols_ - 2, listRows + 2, PEN_CYAN, PEN_PANEL_INACT, "Properties & ToolTypes");
+        for (int r = 0; r < listRows; ++r) {
+            int idx = scroll + r;
+            if (idx >= total) break;
+            char rowText[96];
+            UBYTE fg = PEN_WHITE;
+            if (idx == 0) {
+                snprintf(rowText, sizeof(rowText), "Type:         %s", IconTypeName(iconType));
+                fg = PEN_CYAN;
+            } else if (idx == 1) {
+                snprintf(rowText, sizeof(rowText), "Stack Size:   %ld", static_cast<long>(stackSize));
+                fg = PEN_WHITE;
+            } else if (idx == 2) {
+                snprintf(rowText, sizeof(rowText), "Default Tool: %s",
+                         defaultTool[0] ? defaultTool : "<none>");
+                fg = PEN_GREEN;
+            } else {
+                snprintf(rowText, sizeof(rowText), "ToolType[%02d]: %s", idx - 3, ttBuf[idx - 3]);
+                fg = PEN_YELLOW;
+            }
+            bool isSel = (idx == sel);
+            UBYTE bg = isSel ? PEN_CURSOR : PEN_PANEL_INACT;
+            if (isSel) fg = PEN_YELLOW;
+            DrawTextAt(3, listTop + r, rowText, cols_ - 6, fg, bg);
+        }
+
+        // Bottom clickable 3D buttons
+        int btnY = rows_ - 2;
+        FillRectChars(0, btnY - 1, cols_, 3, PEN_BG_BAR);
+        if (!readOnly) {
+            DrawButton(2,  btnY, 12, "Save (F2)", true, false);
+            DrawButton(16, btnY, 11, "Add TT",    false, false);
+            DrawButton(29, btnY, 11, "Del TT",    false, false);
+            DrawButton(42, btnY, 12, "Hex (F3)",  false, false);
+            DrawButton(56, btnY, 13, "Close (Esc)", false, false);
+        } else {
+            DrawButton(2,  btnY, 12, "Hex (F3)",  true, false);
+            DrawButton(16, btnY, 13, "Close (Esc)", false, false);
+        }
+    };
+    draw();
+
+    auto editSelected = [&]() {
+        if (readOnly) return;
+        if (sel == 0) {
+            static const UBYTE kTypes[] = { WBDISK, WBDRAWER, WBTOOL, WBPROJECT, WBGARBAGE };
+            static const char* const kTypeLabels[] = {
+                "Disk (WBDISK)",
+                "Drawer (WBDRAWER)",
+                "Tool (WBTOOL)",
+                "Project (WBPROJECT)",
+                "Trashcan (WBGARBAGE)"
+            };
+            int cur = 2;
+            for (int i = 0; i < 5; ++i) {
+                if (kTypes[i] == iconType) { cur = i; break; }
+            }
+            int choice = ShowMenuModal("Select Icon Type", kTypeLabels, 5, cur);
+            if (choice >= 0 && choice < 5 && kTypes[choice] != iconType) {
+                iconType = kTypes[choice];
+                modified = true;
+            }
+        } else if (sel == 1) {
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%ld", static_cast<long>(stackSize));
+            if (PromptInput("Stack Size", "Bytes (e.g. 32768):", buf, sizeof(buf))) {
+                LONG v = atol(buf);
+                if (v >= 512) { stackSize = v; modified = true; }
+            }
+        } else if (sel == 2) {
+            if (PromptInput("Default Tool", "Program path (or empty):", defaultTool, sizeof(defaultTool))) {
+                modified = true;
+            }
+        } else if (sel >= 3 && sel - 3 < ttCount) {
+            if (PromptInput("Edit ToolType", "Value (e.g. WORKBENCH):", ttBuf[sel - 3], sizeof(ttBuf[0]))) {
+                modified = true;
+            }
+        }
+        draw();
+    };
+
+    auto addToolType = [&]() {
+        if (readOnly || ttCount >= kMaxTT) return;
+        char buf[128] = "";
+        if (PromptInput("Add ToolType", "New ToolType:", buf, sizeof(buf)) && buf[0]) {
+            SafeCopy(ttBuf[ttCount], sizeof(ttBuf[ttCount]), buf);
+            sel = 3 + ttCount;
+            ++ttCount;
+            modified = true;
+        }
+        draw();
+    };
+
+    auto delToolType = [&]() {
+        if (readOnly || sel < 3 || sel - 3 >= ttCount) return;
+        int idx = sel - 3;
+        for (int i = idx; i + 1 < ttCount; ++i) {
+            SafeCopy(ttBuf[i], sizeof(ttBuf[i]), ttBuf[i + 1]);
+        }
+        --ttCount;
+        modified = true;
+        draw();
+    };
+
+    auto saveIcon = [&]() {
+        if (readOnly) return;
+        UBYTE origType = dobj->do_Type;
+        LONG origStack = dobj->do_StackSize;
+        STRPTR origTool = dobj->do_DefaultTool;
+        char** origTT = dobj->do_ToolTypes;
+
+        char* newTT[kMaxTT + 1];
+        for (int i = 0; i < ttCount; ++i) {
+            newTT[i] = ttBuf[i];
+        }
+        newTT[ttCount] = nullptr;
+
+        dobj->do_Type = iconType;
+        dobj->do_StackSize = stackSize;
+        dobj->do_DefaultTool = defaultTool[0] ? reinterpret_cast<STRPTR>(defaultTool) : nullptr;
+        dobj->do_ToolTypes = newTT;
+
+        BOOL ok = PutDiskObject(const_cast<STRPTR>(basePath), dobj);
+
+        dobj->do_Type = origType;
+        dobj->do_StackSize = origStack;
+        dobj->do_DefaultTool = origTool;
+        dobj->do_ToolTypes = origTT;
+
+        if (!ok) {
+            char err[64];
+            snprintf(err, sizeof(err), "PutDiskObject failed (err %ld)", static_cast<long>(IoErr()));
+            ShowMessage("Icon Save Error", err);
+        } else {
+            modified = false;
+            ShowMessage("Icon Saved", "Updated .info file:", path);
+        }
+        draw();
+    };
+
+    int btnY = rows_ - 2;
+    while (true) {
+        WaitPort(window_->UserPort);
+        struct IntuiMessage* msg;
+        while ((msg = reinterpret_cast<struct IntuiMessage*>(GetMsg(window_->UserPort))) != nullptr) {
+            ULONG cls = msg->Class;
+            UWORD code = msg->Code;
+            WORD mx = msg->MouseX;
+            WORD my = msg->MouseY;
+            char ch = 0;
+            bool hasCh = (cls == IDCMP_RAWKEY) ? TranslateKey(msg, ch) : false;
+            ReplyMsg(reinterpret_cast<struct Message*>(msg));
+
+            if (cls == IDCMP_MOUSEBUTTONS && code == SELECTDOWN) {
+                if (!readOnly) {
+                    if (HitButton(mx, my, 2, btnY, 12)) { saveIcon(); continue; }
+                    if (HitButton(mx, my, 16, btnY, 11)) { addToolType(); continue; }
+                    if (HitButton(mx, my, 29, btnY, 11)) { delToolType(); continue; }
+                    if (HitButton(mx, my, 42, btnY, 12)) {
+                        FreeDiskObject(dobj);
+                        RunViewerLoop(path);
+                        return;
+                    }
+                    if (HitButton(mx, my, 56, btnY, 13)) {
+                        if (!modified || PromptConfirm("Icon Editor", "Discard unsaved changes?")) {
+                            FreeDiskObject(dobj);
+                            return;
+                        }
+                        draw();
+                        continue;
+                    }
+                } else {
+                    if (HitButton(mx, my, 2, btnY, 12)) {
+                        FreeDiskObject(dobj);
+                        RunViewerLoop(path);
+                        return;
+                    }
+                    if (HitButton(mx, my, 16, btnY, 13)) {
+                        FreeDiskObject(dobj);
+                        return;
+                    }
+                }
+                int cy = (my - originY_) / charH_;
+                if (cy >= listTop && cy < listTop + listRows) {
+                    int clicked = scroll + (cy - listTop);
+                    if (clicked >= 0 && clicked < totalRows()) {
+                        bool same = (clicked == sel);
+                        sel = clicked;
+                        if (same && !readOnly) editSelected();
+                        else draw();
+                    }
+                }
+            } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
+                if (code == RAW_ESC || code == RAW_F10) {
+                    if (!modified || PromptConfirm("Icon Editor", "Discard unsaved changes?")) {
+                        FreeDiskObject(dobj);
+                        return;
+                    }
+                    draw();
+                } else if (code == RAW_F3) {
+                    FreeDiskObject(dobj);
+                    RunViewerLoop(path);
+                    return;
+                } else if (code == RAW_F2 && !readOnly) {
+                    saveIcon();
+                } else if (code == RAW_UP && sel > 0) {
+                    --sel;
+                    draw();
+                } else if (code == RAW_DOWN && sel + 1 < totalRows()) {
+                    ++sel;
+                    draw();
+                } else if ((code == RAW_LEFT || code == RAW_RIGHT) && sel == 0 && !readOnly) {
+                    static const UBYTE kTypes[] = { WBDISK, WBDRAWER, WBTOOL, WBPROJECT, WBGARBAGE };
+                    int cur = 2;
+                    for (int i = 0; i < 5; ++i) {
+                        if (kTypes[i] == iconType) { cur = i; break; }
+                    }
+                    cur = (code == RAW_RIGHT) ? ((cur + 1) % 5) : ((cur + 4) % 5);
+                    iconType = kTypes[cur];
+                    modified = true;
+                    draw();
+                } else if ((code == RAW_RETURN || code == RAW_ENTER) && !readOnly) {
+                    editSelected();
+                } else if (code == RAW_DEL && !readOnly) {
+                    delToolType();
+                } else if (hasCh && !readOnly) {
+                    char lc = ToLowerChar(ch);
+                    if (lc == 'a') addToolType();
+                    else if (lc == 'd') delToolType();
                 }
             }
         }
@@ -2698,6 +3882,10 @@ void AmigaUI::Run(AppState& app) {
                     int cat = (cx < 8) ? 0 : (cx < 15) ? 1 : (cx < 25) ? 2 : (cx < 35) ? 3 : 4;
                     ActionTopMenu(app, cat);
                     dirty = true;
+                } else if (cy == 1) {
+                    int pIdx = (cx < 40) ? 0 : 1;
+                    ActionDriveSelect(app, pIdx);
+                    dirty = true;
                 } else if (cy == rows_ - 1) {
                     int btn = Clamp(cx / 8, 0, 9);
                     switch (btn) {
@@ -2719,7 +3907,9 @@ void AmigaUI::Run(AppState& app) {
                     int pIdx = (cx < 40) ? 0 : 1;
                     app.activePanel = pIdx;
                     PanelState& p = app.panels[pIdx];
-                    int rowIdx = p.scroll + (cy - 3);
+                    int rowIdx = p.briefMode
+                                     ? (p.scroll + ((cx >= (pIdx == 0 ? 20 : 60)) ? 1 : 0) * listRows_ + (cy - 3))
+                                     : (p.scroll + (cy - 3));
                     if (rowIdx >= 0 && rowIdx < static_cast<int>(p.entries.Size())) {
                         bool dbl = (lastClickPanel_ == pIdx && lastClickRow_ == rowIdx &&
                                     DoubleClick(lastClickSec_, lastClickMicro_, sec, micro));
@@ -2735,6 +3925,8 @@ void AmigaUI::Run(AppState& app) {
             } else if (cls == IDCMP_RAWKEY && !(code & IECODE_UP_PREFIX)) {
                 bool ctrl = (qual & IEQUALIFIER_CONTROL) != 0;
                 bool shift = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+                bool alt = (qual & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
+                bool rAmiga = (qual & IEQUALIFIER_RCOMMAND) != 0;
                 PanelState& act = app.Active();
                 app.statusMsg[0] = '\0';
 
@@ -2765,9 +3957,103 @@ void AmigaUI::Run(AppState& app) {
                     continue;
                 }
 
+                // Right Amiga + X -> Attributes (HSPARWED)
+                if (rAmiga && hasCh && ToLowerChar(ch) == 'x') {
+                    ActionAttributes(app);
+                    dirty = true;
+                    continue;
+                }
+
+                // Alt shortcuts (Classic MC)
+                if (alt && !ctrl) {
+                    if (code == RAW_F1) { ActionDriveSelect(app, 0); dirty = true; continue; }
+                    if (code == RAW_F2) { ActionDriveSelect(app, 1); dirty = true; continue; }
+                    if (code == RAW_F9) { ActionUnpackArchive(app); dirty = true; continue; }
+                    if (code == RAW_RETURN || code == RAW_ENTER) {
+                        const FileEntry* fe = act.CurrentEntry();
+                        if (fe && !fe->isParent && !fe->isVolume) {
+                            size_t flen = strlen(fe->name);
+                            if (app.cmdCursor > 0 && app.commandLine[app.cmdCursor - 1] != ' ' &&
+                                app.cmdCursor + 1 < static_cast<int>(sizeof(app.commandLine))) {
+                                app.commandLine[app.cmdCursor++] = ' ';
+                            }
+                            if (app.cmdCursor + flen + 1 < sizeof(app.commandLine)) {
+                                strcat(app.commandLine, fe->name);
+                                app.cmdCursor = static_cast<int>(strlen(app.commandLine));
+                            }
+                            dirty = true;
+                        }
+                        continue;
+                    }
+                    if (hasCh) {
+                        char lc = ToLowerChar(ch);
+                        if (lc == '.') {
+                            act.hideInfoFiles = !act.hideInfoFiles;
+                            RefreshPanel(app, app.activePanel);
+                            snprintf(app.statusMsg, sizeof(app.statusMsg),
+                                     act.hideInfoFiles ? "Hiding .info files" : "Showing .info files");
+                            dirty = true;
+                            continue;
+                        } else if (lc == 't') {
+                            act.briefMode = !act.briefMode;
+                            fullRedraw_ = true;
+                            dirty = true;
+                            continue;
+                        } else if (lc == 'i') {
+                            ActionSyncPanes(app);
+                            dirty = true;
+                            continue;
+                        } else if (lc == 'o') {
+                            const FileEntry* fe = act.CurrentEntry();
+                            if (fe && fe->isDir && !fe->isParent && !fe->isVolume) {
+                                char full[512];
+                                fs::JoinPath(act.path, fe->name, full, sizeof(full));
+                                app.Inactive().ftpActive = false;
+                                SafeCopy(app.Inactive().path, sizeof(app.Inactive().path), full);
+                                app.Inactive().cursor = 0;
+                            } else {
+                                ActionSyncPanes(app);
+                            }
+                            RefreshPanel(app, 1 - app.activePanel);
+                            dirty = true;
+                            continue;
+                        }
+                    }
+                }
+
                 if (ctrl && hasCh) {
                     char lc = ToLowerChar(ch);
-                    if (lc == 'd') { ActionHotlist(app); dirty = true; }
+                    if (ch == '+' || ch == '=') { ActionSelectMask(app, true); dirty = true; }
+                    else if (ch == '-') { ActionSelectMask(app, false); dirty = true; }
+                    else if (ch == '*') { ActionInvertSelection(app); dirty = true; }
+                    else if (lc == 't') {
+                        FileEntry* fe = act.CurrentEntryMut();
+                        if (fe && !fe->isParent && !fe->isVolume) fe->selected = !fe->selected;
+                        if (act.cursor + 1 < static_cast<int>(act.entries.Size())) ++act.cursor;
+                        dirty = true;
+                    } else if (lc == 's') {
+                        ActionQuickSearch(app);
+                        dirty = true;
+                    } else if (lc == 'p') {
+                        if (app.cmdHistCount > 0) {
+                            if (app.cmdHistPos > 0) --app.cmdHistPos;
+                            SafeCopy(app.commandLine, sizeof(app.commandLine), app.cmdHistory[app.cmdHistPos]);
+                            app.cmdCursor = static_cast<int>(strlen(app.commandLine));
+                            dirty = true;
+                        }
+                    } else if (lc == 'n') {
+                        if (app.cmdHistCount > 0) {
+                            if (app.cmdHistPos + 1 < app.cmdHistCount) {
+                                ++app.cmdHistPos;
+                                SafeCopy(app.commandLine, sizeof(app.commandLine), app.cmdHistory[app.cmdHistPos]);
+                            } else {
+                                app.cmdHistPos = app.cmdHistCount;
+                                app.commandLine[0] = '\0';
+                            }
+                            app.cmdCursor = static_cast<int>(strlen(app.commandLine));
+                            dirty = true;
+                        }
+                    } else if (lc == 'd') { ActionHotlist(app); dirty = true; }
                     else if (lc == 'i') {
                         app.Inactive().viewMode = (app.Inactive().viewMode == PanelViewMode::Info)
                                                       ? PanelViewMode::Normal : PanelViewMode::Info;
@@ -2843,6 +4129,7 @@ void AmigaUI::Run(AppState& app) {
                                 dirty = true;
                                 break;
                             }
+                            app.AddCmdHistory(app.commandLine);
                             char err[128];
                             if (!fs::RunAmigaCommand(app.commandLine, act.path, err, sizeof(err))) {
                                 SafeCopy(app.statusMsg, sizeof(app.statusMsg), err);
@@ -2885,6 +4172,9 @@ void AmigaUI::Run(AppState& app) {
                                 fe->size = bytes;
                                 fe->sizeCalculated = true;
                             }
+                        }
+                        if (act.cursor + 1 < static_cast<int>(act.entries.Size())) {
+                            ++act.cursor;
                         }
                         dirty = true;
                         break;
@@ -2939,6 +4229,7 @@ void AmigaUI::Run(AppState& app) {
                             if (ch == '+' && !app.commandLine[0]) { ActionSelectMask(app, true); dirty = true; }
                             else if (ch == '-' && !app.commandLine[0]) { ActionSelectMask(app, false); dirty = true; }
                             else if (ch == '*' && !app.commandLine[0]) { ActionInvertSelection(app); dirty = true; }
+                            else if (ch == '/' && !app.commandLine[0]) { ActionQuickSearch(app); dirty = true; }
                             else if (ch >= 32 && ch < 127 && app.cmdCursor + 1 < static_cast<int>(sizeof(app.commandLine))) {
                                 app.commandLine[app.cmdCursor++] = ch;
                                 app.commandLine[app.cmdCursor] = '\0';

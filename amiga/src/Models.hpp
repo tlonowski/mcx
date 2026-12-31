@@ -111,6 +111,8 @@ struct PanelState {
     SortMode sortMode;
     bool sortAsc;
     bool diskUsageMode;
+    bool briefMode;
+    bool hideInfoFiles;
     PanelViewMode viewMode;
     char filterMask[64];
 
@@ -129,6 +131,12 @@ struct PanelState {
     char ftpPath[256];
     char ftpReturnPath[512];
 
+    // LHA VFS state
+    bool lhaActive;
+    char lhaArchivePath[512];
+    char lhaReturnPath[512];
+    char lhaSubPath[256];
+
     void Init(const char* initialPath) {
         SafeCopy(path, sizeof(path), initialPath);
         cursor = 0;
@@ -136,6 +144,8 @@ struct PanelState {
         sortMode = SortMode::Name;
         sortAsc = true;
         diskUsageMode = false;
+        briefMode = false;
+        hideInfoFiles = false;
         viewMode = PanelViewMode::Normal;
         SafeCopy(filterMask, sizeof(filterMask), "*");
         volumeName[0] = '\0';
@@ -149,6 +159,10 @@ struct PanelState {
         ftpPass[0] = '\0';
         SafeCopy(ftpPath, sizeof(ftpPath), "/");
         SafeCopy(ftpReturnPath, sizeof(ftpReturnPath), initialPath);
+        lhaActive = false;
+        lhaArchivePath[0] = '\0';
+        lhaReturnPath[0] = '\0';
+        lhaSubPath[0] = '\0';
     }
 
     int SelectedCount() const {
@@ -196,6 +210,29 @@ struct AppState {
     static constexpr int kMaxHotlist = 10;
     char hotlist[kMaxHotlist][256];
     int hotlistCount;
+
+    // Command line history
+    static constexpr int kMaxCmdHist = 16;
+    char cmdHistory[kMaxCmdHist][256];
+    int cmdHistCount;
+    int cmdHistPos;
+
+    void AddCmdHistory(const char* cmd) {
+        if (!cmd || !*cmd) return;
+        if (cmdHistCount > 0 && strcmp(cmdHistory[cmdHistCount - 1], cmd) == 0) {
+            cmdHistPos = cmdHistCount;
+            return;
+        }
+        if (cmdHistCount < kMaxCmdHist) {
+            SafeCopy(cmdHistory[cmdHistCount++], 256, cmd);
+        } else {
+            for (int i = 1; i < kMaxCmdHist; ++i) {
+                SafeCopy(cmdHistory[i - 1], 256, cmdHistory[i]);
+            }
+            SafeCopy(cmdHistory[kMaxCmdHist - 1], 256, cmd);
+        }
+        cmdHistPos = cmdHistCount;
+    }
 
     PanelState& Active() { return panels[activePanel]; }
     PanelState& Inactive() { return panels[1 - activePanel]; }

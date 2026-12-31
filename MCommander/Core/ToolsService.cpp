@@ -793,6 +793,17 @@ std::string ToolsService::listArchiveContentsSync(
     return "(Zainstaluj 7zz aby podglądać zawartość archiwum)";
 }
 
+static bool isTarFamilyArchive(const std::string& archivePath) {
+    std::string low = toLowerASCII(archivePath);
+    auto endsWith = [&](const char* s) {
+        size_t sl = strlen(s);
+        return low.size() >= sl && low.compare(low.size() - sl, sl, s) == 0;
+    };
+    return endsWith(".tar") || endsWith(".tar.gz") || endsWith(".tgz") ||
+           endsWith(".tar.bz2") || endsWith(".tbz2") ||
+           endsWith(".tar.xz") || endsWith(".txz");
+}
+
 std::vector<FileItem> ToolsService::listArchiveEntriesSync(
     const std::string& archivePath,
     const std::string& archiveSubdir,
@@ -803,6 +814,64 @@ std::vector<FileItem> ToolsService::listArchiveEntriesSync(
         return AmigaAdf::listEntriesSync(archivePath, archiveSubdir, errorOut);
     }
     std::vector<FileItem> items;
+
+    std::string prefix = archiveSubdir;
+    while (!prefix.empty() && prefix.front() == '/') prefix.erase(prefix.begin());
+    while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
+    if (!prefix.empty()) prefix.push_back('/');
+
+    if (isTarFamilyArchive(archivePath)) {
+        std::string cmd = "/usr/bin/tar -tf " + shellQuote(archivePath);
+        auto res = runShellCommandSync(cmd, fs::path(archivePath).parent_path().string());
+        if (res.exitCode != 0) {
+            errorOut = res.output;
+            return items;
+        }
+        std::unordered_set<std::string> seenDirs;
+        std::istringstream iss(res.output);
+        std::string line;
+        while (std::getline(iss, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+            bool isDirEntry = (!line.empty() && line.back() == '/');
+            while (line.rfind("./", 0) == 0) line = line.substr(2);
+            while (!line.empty() && line.front() == '/') line.erase(line.begin());
+            while (!line.empty() && line.back() == '/') line.pop_back();
+            if (line.empty()) continue;
+
+            if (!prefix.empty()) {
+                if (line.rfind(prefix, 0) != 0) continue;
+                line = line.substr(prefix.size());
+            }
+            if (line.empty()) continue;
+
+            size_t slash = line.find('/');
+            if (slash != std::string::npos || isDirEntry) {
+                std::string topDir = (slash != std::string::npos) ? line.substr(0, slash) : line;
+                if (seenDirs.insert(topDir).second) {
+                    FileItem d;
+                    d.path = prefix + topDir;
+                    d.name = topDir;
+                    d.displayStem = topDir;
+                    d.isDirectory = true;
+                    d.posixPermissions = "drwxr-xr-x";
+                    d.typeDescription = "Folder (tar)";
+                    items.push_back(std::move(d));
+                }
+            } else {
+                FileItem f;
+                f.path = prefix + line;
+                f.name = line;
+                fs::path fp(line);
+                f.fileExtension = fp.has_extension() ? fp.extension().string().substr(1) : "";
+                f.displayStem = fp.stem().string();
+                f.posixPermissions = "-rw-r--r--";
+                f.typeDescription = "Plik (tar)";
+                items.push_back(std::move(f));
+            }
+        }
+        return items;
+    }
+
     std::string bin7z = find7zBinary();
     if (bin7z.empty()) {
         errorOut = "Brak 7zz (/opt/homebrew/bin/7zz) do przeglądania archiwum.";
@@ -815,11 +884,6 @@ std::vector<FileItem> ToolsService::listArchiveEntriesSync(
         errorOut = res.output;
         return items;
     }
-
-    std::string prefix = archiveSubdir;
-    while (!prefix.empty() && prefix.front() == '/') prefix.erase(prefix.begin());
-    while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
-    if (!prefix.empty()) prefix.push_back('/');
 
     std::unordered_set<std::string> seenDirs;
     std::istringstream iss(res.output);
@@ -926,6 +990,18 @@ bool ToolsService::extractArchiveEntriesSync(
 ) {
     if (AmigaAdf::isAdfOrAdzPath(archivePath)) {
         return AmigaAdf::extractEntriesSync(archivePath, internalPaths, destinationDirectory, errorOut);
+    }
+    if (isTarFamilyArchive(archivePath)) {
+        std::string cmd = "/usr/bin/tar -xf " + shellQuote(archivePath) + " -C " + shellQuote(destinationDirectory);
+        for (const auto& ip : internalPaths) {
+            cmd += " " + shellQuote(ip);
+        }
+        auto res = runShellCommandSync(cmd, destinationDirectory);
+        if (res.exitCode != 0) {
+            errorOut = res.output;
+            return false;
+        }
+        return true;
     }
     std::string bin7z = find7zBinary();
     if (bin7z.empty()) {

@@ -52,5 +52,13 @@ void SearchFiles(const char* rootPath, const char* nameMask, const char* content
 bool RunAmigaCommand(const char* cmd, const char* currentDir, char* errOut, size_t errSize);
 bool OpenAmigaShell(const char* currentDir);
 
+bool ListLhaDirectory(const char* archivePath, const char* subPath,
+                      Vec<FileEntry>& entries, char* errOut, size_t errSize);
+bool ExtractLhaSingle(const char* archivePath, const char* internalPath,
+                      const char* dstDir, char* errOut, size_t errSize);
+
+void LoadPrefs(AppState& app);
+void SavePrefs(const AppState& app);
+
 } // namespace fs
 } // namespace mcx

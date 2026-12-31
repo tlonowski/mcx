@@ -114,14 +114,33 @@ int main(int argc, char** argv) {
     app->cmdCursor = 0;
     app->statusMsg[0] = '\0';
     app->running = false;
+    mcx::fs::LoadPrefs(*app);
 
-    // Default Amiga hotlist
-    static const char* const kDefaults[] = {
-        "SYS:", "RAM:", "DF0:", "DF1:", "DH0:", "S:", "C:", "LIBS:"
-    };
-    app->hotlistCount = 8;
-    for (int i = 0; i < app->hotlistCount; ++i) {
-        mcx::SafeCopy(app->hotlist[i], sizeof(app->hotlist[i]), kDefaults[i]);
+    // Load persistent hotlist from ENVARC:mcx.hotlist or fall back to defaults
+    app->hotlistCount = 0;
+    BPTR hfh = Open("ENVARC:mcx.hotlist", MODE_OLDFILE);
+    if (hfh) {
+        char line[256];
+        while (app->hotlistCount < mcx::AppState::kMaxHotlist &&
+               FGets(hfh, line, sizeof(line)) != nullptr) {
+            size_t len = strlen(line);
+            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+                line[--len] = '\0';
+            }
+            if (len > 0) {
+                mcx::SafeCopy(app->hotlist[app->hotlistCount++], 256, line);
+            }
+        }
+        Close(hfh);
+    }
+    if (app->hotlistCount == 0) {
+        static const char* const kDefaults[] = {
+            "SYS:", "RAM:", "DF0:", "DF1:", "DH0:", "S:", "C:", "LIBS:"
+        };
+        app->hotlistCount = 8;
+        for (int i = 0; i < app->hotlistCount; ++i) {
+            mcx::SafeCopy(app->hotlist[i], sizeof(app->hotlist[i]), kDefaults[i]);
+        }
     }
 
     if (ui->Init(*app, wbMode)) {

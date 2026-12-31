@@ -2035,6 +2035,105 @@ void CommanderEngine::saveEditor() {
     refreshPane(activeSide);
 }
 
+bool CommanderEngine::saveEditorAs(const std::string& newName) {
+    if (newName.empty()) return false;
+    fs::path p(newName);
+    if (!p.is_absolute()) {
+        p = fs::path(dialog.targetItem.path).parent_path() / newName;
+    }
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        errorAlertMessage = "Nie można zapisać pliku: " + p.string();
+        return false;
+    }
+    out.write(dialog.editorBuffer.data(), static_cast<std::streamsize>(dialog.editorBuffer.size()));
+    dialog.targetItem.path = p.string();
+    dialog.targetItem.name = p.filename().string();
+    dialog.editorDirty = false;
+    showToast("Zapisano jako: " + dialog.targetItem.name);
+    refreshPane(activeSide);
+    return true;
+}
+
+void CommanderEngine::insertTextToCommandLine(const std::string& text) {
+    if (text.empty()) return;
+    std::string token = text;
+    if (token.find(' ') != std::string::npos && token.front() != '"') {
+        token = "\"" + token + "\"";
+    }
+    if (!commandInput.empty() && commandInput.back() != ' ') {
+        commandInput.push_back(' ');
+    }
+    commandInput += token + " ";
+    requestCommandFocus = true;
+}
+
+void CommanderEngine::insertSelectedNamesToCommandLine() {
+    auto items = activePane().activeTab().selectedItems();
+    for (const auto& it : items) {
+        if (!it.isParentEntry) {
+            insertTextToCommandLine(it.name);
+        }
+    }
+}
+
+void CommanderEngine::completeCommandLine() {
+    size_t sp = commandInput.find_last_of(" \t");
+    std::string prefix = (sp == std::string::npos) ? commandInput : commandInput.substr(sp + 1);
+    std::string before = (sp == std::string::npos) ? "" : commandInput.substr(0, sp + 1);
+    if (prefix.empty()) return;
+
+    const auto& items = activePane().activeTab().items;
+    std::vector<std::string> matches;
+    for (const auto& it : items) {
+        if (it.isParentEntry) continue;
+        if (it.name.rfind(prefix, 0) == 0) {
+            matches.push_back(it.name + (it.isDirectory ? "/" : ""));
+        }
+    }
+    if (matches.empty()) return;
+    std::string chosen = matches.front();
+    if (chosen.find(' ') != std::string::npos) {
+        chosen = "\"" + chosen + "\"";
+    }
+    commandInput = before + chosen;
+    requestCommandFocus = true;
+    if (matches.size() > 1) {
+        showToast("Dopasowań: " + std::to_string(matches.size()));
+    }
+}
+
+void CommanderEngine::navigateCommandHistory(int delta) {
+    if (commandHistory.empty()) return;
+    int n = static_cast<int>(commandHistory.size());
+    if (commandHistoryPos < 0) {
+        commandHistoryPos = (delta < 0) ? (n - 1) : n;
+    } else {
+        commandHistoryPos += delta;
+    }
+    if (commandHistoryPos < 0) commandHistoryPos = 0;
+    if (commandHistoryPos >= n) {
+        commandHistoryPos = -1;
+        commandInput.clear();
+    } else {
+        commandInput = commandHistory[static_cast<size_t>(commandHistoryPos)];
+    }
+    requestCommandFocus = true;
+}
+
+void CommanderEngine::syncOppositeToActive() {
+    PaneSide opp = oppositeSide(activeSide);
+    PaneSide keep = activeSide;
+    const auto& tab = activePane().activeTab();
+    if (tab.isRemote()) {
+        loadRemoteDirectory(opp, pane(opp).activeTab().id, *tab.remote);
+    } else {
+        navigate(tab.currentPath, opp, true);
+    }
+    activeSide = keep;
+    showToast("Zrównano panele (Alt+I)");
+}
+
 void CommanderEngine::insertCursorNameToCommandLine(bool fullPath) {
     const FileItem* cur = activePane().activeTab().cursorItem();
     if (!cur || cur->isParentEntry) return;
