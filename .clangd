@@ -10,18 +10,3 @@ CompileFlags:
     - -I/Users/tomasz/Documents/MCommander/MCommander/Vendor/imgui/misc/cpp
 Diagnostics:
   UnusedIncludes: None
----
-If:
-  PathMatch: amiga/.*
-CompileFlags:
-  Add:
-    - -std=c++17
-    - -I/Users/tomasz/Documents/MCommander/amiga/src
-    - -I/Users/tomasz/opt/amiga/m68k-amigaos/ndk-include
-    - -I/Users/tomasz/opt/amiga/m68k-amigaos/include
-    - -I/Users/tomasz/opt/amiga/m68k-amigaos/sys-include
-    - -D__amigaos__
-    - -Dmc68000
-    - -Wno-unknown-attributes
-Diagnostics:
-  UnusedIncludes: None

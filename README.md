@@ -1,8 +1,4 @@
-# mcx (macOS)
-
-> W repozytorium znajdują się **dwa niezależne porty** projektu `mcx`:
-> - **mcx dla macOS** (C++20 / Metal / Dear ImGui) — opis poniżej ([`MCommander/`](MCommander/))
-> - **mcx dla Amigi** (AmigaOS 2.04+/3.x, `m68k-amigaos-g++`) — osobna dokumentacja w [**`amiga/README.md`**](amiga/README.md)
+# mcx
 
 **mcx** (`v1.0.0.21`) to szybki, dwupanelowy menedżer plików dla macOS napisany w **C++20** z akcelerowanym przez **Metal** interfejsem **Dear ImGui**, łączący klasyczny układ **Total Commandera** i **Midnight Commandera** z paletą **Monokai**.
 

@@ -1,4 +1,0 @@
-; mcx Amiga bootable floppy startup
-FailAt 21
-C:mcx
-EndCLI >NIL:
