@@ -1,70 +1,76 @@
-# mcx
+# mcx (macOS)
 
-**mcx** (`v1.0.0`) to szybki, dwupanelowy menedżer plików dla macOS napisany w **C++20** z akcelerowanym przez **Metal** interfejsem **Dear ImGui**, łączący klasyczny układ **Total Commandera** i **Midnight Commandera** z paletą **Monokai**.
+> W repozytorium znajdują się **dwa niezależne porty** projektu `mcx`:
+> - **mcx dla macOS** (C++20 / Metal / Dear ImGui) — opis poniżej ([`MCommander/`](MCommander/))
+> - **mcx dla Amigi** (AmigaOS 2.04+/3.x, `m68k-amigaos-g++`) — osobna dokumentacja w [**`amiga/README.md`**](amiga/README.md)
+
+**mcx** (`v1.0.0.21`) to szybki, dwupanelowy menedżer plików dla macOS napisany w **C++20** z akcelerowanym przez **Metal** interfejsem **Dear ImGui**, łączący klasyczny układ **Total Commandera** i **Midnight Commandera** z paletą **Monokai**.
 
 ## Główne funkcje
 
-- **Dwa panele plików z kartami** (`⌘T`, `⌘W`, `Ctrl+Tab`), przeciąganym podziałem i zapamiętywaniem stanu (otwarte karty, sortowanie, aktywny panel, rozmiar i pozycja okna).
-- **Własny silnik w C++20**: szybkie listowanie katalogów (`opendir`/`lstat`), liczenie rozmiarów katalogów przez `fts_open`/`fts_read`, kopiowanie/przenoszenie z obsługą konfliktów, wykonywanie poleceń `/bin/zsh`.
-- **Archiwa 7-Zip / ZIP / TAR.GZ**: pakowanie (`⌥F5`) z wyborem poziomu kompresji LZMA2 i opcjonalnym szyfrowaniem **AES-256** (w tym szyfrowaniem nazw plików `-mhe=on` dla `.7z`), rozpakowywanie (`⌥F9` lub `Enter`) oraz podgląd zawartości bez rozpakowania (`F3`, `Ctrl+Q`).
-- **Narzędzia Total Commandera i Midnight Commandera**:
-  - **Lister (`F3`)** – podgląd tekstu i zrzut HEX.
-  - **Edytor (`F4`)** – wbudowany edytor plików tekstowych.
-  - **Multi-Rename (`⌘M`)** – masowa zmiana nazw z maskami `[N]`, `[E]`, `[C]`, `[YMD]`, `[hms]` i wyrażeniami regularnymi.
-  - **Wyszukiwarka (`⌥F7`)** – rekurencyjne szukanie po masce nazwy i treści plików.
-  - **Synchronizacja katalogów** i **porównywanie plików (`diff -u`)**.
-  - **Dowiązania POSIX** (Symlink, względny Symlink, Hardlink), **zmiana uprawnień (`chmod`)** i **sumy kontrolne (`SHA-256` / `MD5`)**.
-  - **Szybki podgląd (`Ctrl+Q`)**, **Panel Info MC (`Ctrl+I`)** oraz **pełnoekranowa powłoka Subshell (`Ctrl+O`)**.
+- **Dwa panele plików z kartami** (`⌘T`, `⌘W`, `Ctrl+Tab`), przeciąganym podziałem, Drag & Drop z Findera i między panelami oraz zapamiętywaniem stanu (karty, sortowanie, skala czcionki `Shift+`/`Shift-`).
+- **Natywna wydajność C++20 / macOS**: płynne kopiowanie dużych plików przez `<copyfile.h>` (`COPYFILE_PROGRESS`), opcja transferu w tle, **kolejka transferów (`F2`)**, pytania o nadpisanie przy konfliktach (również przy `Rename`) i szybkie zliczanie rozmiarów katalogów (`Ctrl+Space` — widok `ncdu`).
+- **Zdalne połączenia w panelu (`⌘K`)**: `sh://` / `ssh://` / `sftp://` (z użyciem kluczy `~/.ssh`), `ftp://`, `tftp://` oraz `smb://`.
+- **Archiwa i obrazy w VFS**:
+  - Przeglądanie wnętrza `.zip`, `.7z`, `.tar`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tar.xz`, `.lha`, `.adf`, `.adz` jak zwykłych katalogów (`Enter` do środka, `F5` ze środka).
+  - Pakowanie (`⌥F5`) do `.7z` (LZMA2 + szyfrowanie **AES-256** i `-mhe=on`), `.zip`, `.tar.gz` oraz rozpakowywanie (`⌥F9`).
+- **Prawdziwy interaktywny terminal (`Ctrl+O`)**: sesja `zsh` na pseudoterminalu (`forkpty`) z dwukierunkową synchronizacją katalogów.
+- **Lister (`F3`), Edytor (`F4`) i Quick View (`Ctrl+Q`)**:
+  - Podgląd obrazków (`MTLTexture` dla `.png`/`.jpg`/`.webp`), zrzut HEX, zawijanie wierszy (`F2`), skok do linii/offsetu (`F5`), szukanie w przód/wstecz (`F7`/`⇧F7`).
+  - Kolorowanie składni Monokai (C/C++, Lua, JSON, Shell/RouterOS, Markdown, XML).
+  - Edytor z Zapisz jako (`⇧F2`), szukaj/zamień (`F7`), skokiem do linii (`⌥L`) i numeracją linii (`⌥N`).
+- **Pozostałe narzędzia**: Multi-Rename (`⌘M`), wyszukiwarka plików i treści (`⌥F7`), porównywanie/synchronizacja katalogów (`diff -u`), dowiązania POSIX, `chmod`, sumy `SHA-256`/`MD5`, edytowalne Menu Użytkownika (`~/.config/mcx/menu.json`) oraz lokalizacja JSON (`pl`, `en`, `de`).
 
 ---
 
-## Krótki manual (skróty i obsługa)
+## Krótki manual (skróty)
 
-### Klawisze funkcyjne (`F1`–`F10`)
+### Klawisze funkcyjne (`F1`–`F10` oraz `Esc + 1..0`)
+
+Na klawiaturach bez wygodnych klawiszy `F1`–`F10` działa klasyczne `Esc`, a po nim cyfra `1`–`9` (`F1`–`F9`) lub `0` (`F10`).
 
 | Klawisz | Akcja |
 | :--- | :--- |
 | `F1` | Pomoc i lista skrótów |
-| `F2` | Menu użytkownika Midnight Commander (`Shift+F2` – zmiana nazwy) |
-| `F3` | Podgląd pliku (Lister Tekst/HEX) / zawartości archiwum / rozmiaru katalogu |
-| `F4` | Wbudowany edytor pliku tekstowego |
-| `F5` / `⌥F5` | Kopiuj do drugiego panelu / Pakuj do `.7z`, `.zip`, `.tar.gz` |
-| `F6` / `Shift+F6` | Przenieś do drugiego panelu / Zmiana nazwy |
+| `F2` | Menu użytkownika (`Shift+F2` – zmiana nazwy) |
+| `F3` | Lister (Tekst/HEX/Obraz) / podgląd archiwum / rozmiar katalogu |
+| `F4` / `⇧F4` | Edytor pliku / Utwórz nowy plik |
+| `F5` / `⌥F5` | Kopiuj do drugiego panelu / Pakuj do archiwum |
+| `F6` / `⇧F6` | Przenieś do drugiego panelu / Szybka zmiana nazwy |
 | `F7` / `⌥F7` | Nowy katalog / Wyszukiwarka plików i treści |
 | `F8` / `Delete` | Usuń (do Kosza lub trwale) |
 | `F9` / `⌥F9` | Górne menu / Rozpakuj archiwum |
 | `F10` | Zakończ program |
 
-### Zaznaczanie i nawigacja
+### Prefiks `Ctrl+X` i skróty nawigacji
 
-| Akcja | Skrót / Mysz |
+| Akcja | Skrót |
 | :--- | :--- |
-| Przełącz panel | `Tab` |
-| Zaznacz pojedynczo (wielowybór) | `Alt (Option) + LPM` lub `⌘ + LPM` |
-| Zaznacz zakres (pierwszy → ostatni) | `Shift + LPM` |
-| Odznacz wszystko | Kliknięcie `LPM` poza zaznaczeniem (lub `⇧⌘A`) |
-| Zaznacz pod kursorem | `Insert` (z przejściem niżej) lub `Spacja` (liczy rozmiar katalogu) |
-| Zaznacz / odznacz maską / odwróć | `+` / `-` / `*` |
-| Katalog nadrzędny / główny | `Backspace` lub `⌘↑` / `\` |
-| Ulubione katalogi (Hotlist) / Historia | `⌘D` (`Ctrl+D`) / `⌥↓` |
-| Otwórz katalog w drugim panelu | `⌥O` |
-| Zamień panele / Wyrównaj | `⌘U` (`Ctrl+U`) / `⌥⌘=` |
-| Ukryte pliki (dotfiles) | `⌥.` lub `⇧⌘.` |
-| Tryb Krótki / Pełny | `⌘1` / `⌘2` (lub `⌥T`) |
-| Powłoka Subshell / Quick View / Panel Info | `Ctrl+O` / `Ctrl+Q` / `Ctrl+I` |
-| Wstaw nazwę / ścieżkę do wiersza poleceń | `⌘Enter` (`⌥Enter`) / `⇧⌘Enter` |
+| Symlink / Hardlink / `chmod` | `Ctrl+X S` / `Ctrl+X L` / `Ctrl+X C` |
+| Porównaj katalogi | `Ctrl+X D` (lub `⌥⌘=`) |
+| Wstaw ścieżkę aktywnego / drugiego panelu | `Ctrl+X P` / `Ctrl+X Ctrl+P` |
+| Wstaw zaznaczone nazwy plików | `Ctrl+X T` |
+| Zaznacz i przejdź niżej | `Insert` lub `Ctrl+T` |
+| Zaznacz / odznacz maską / odwróć (bez numpada) | `Ctrl+=` (`+`) / `Ctrl+-` (`-`) / `Ctrl+⇧8` (`*`) |
+| Zrównaj panele (`Target = Source`) / Zamień | `⌥I` / `⌘U` (`Ctrl+U`) |
+| Początek / koniec listy | `Home` / `End` lub `⌥G` / `⌥J` |
+| Historia poleceń / Dopełnianie nazw | `⌥P` / `⌥N` / `⌥H` oraz `⌥Tab` |
+| Hotlist (z dodawaniem i usuwaniem) / Historia | `⌘D` (`Ctrl+D`) / `⌥↓` |
+| Subshell / Quick View / Panel Info / `ncdu` | `Ctrl+O` / `Ctrl+Q` / `Ctrl+I` / `Ctrl+Space` |
+| Zdalne połączenie (`SFTP`/`FTP`/`TFTP`/`SMB`) | `⌘K` |
+| Skalowanie czcionki | `Shift +` / `Shift -` |
 
 ---
 
 ## Wymagania i kompilacja
 
-- **macOS** (Apple Silicon / Intel) + **Xcode** (`clang++` z obsługą C++20 i Metal).
-- Opcjonalnie dla archiwów `.7z`: `brew install sevenzip` (dostarcza `/opt/homebrew/bin/7zz`).
+- **macOS** (Apple Silicon / Intel) + **Xcode** (`clang++` C++20, Metal).
+- Opcjonalnie dla archiwów `.7z`: `brew install sevenzip` (`/opt/homebrew/bin/7zz`).
 
-Budowanie i uruchomienie z terminala:
+Budowanie wersji `Release`, instalacja do `/Applications/mcx.app` i spakowanie DMG:
 
 ```zsh
-xcodebuild -project MCommander.xcodeproj -scheme MCommander -configuration Release build
+./build.sh
 ```
 
 ## Licencja

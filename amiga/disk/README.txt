@@ -1,32 +1,31 @@
-mcx v1.0.17 for Amiga (Kickstart 2.04+ / 3.x)
-===============================================
-Dual-panel file manager inspired by Midnight Commander & Total Commander,
-with Monokai + MC color palette on a 640x256 PAL (or 640x200 NTSC) screen.
+mcx for Amiga (Kickstart 2.04+ / 3.x)
+========================================
+Dual-panel file manager inspired by Midnight Commander & Total Commander.
+Run 'mcx' for 16-color screen or 'mcx -wb' (or mcx_wb icon) for Workbench window.
 
-Shortcuts:
+Function Keys (F1..F10 or Esc + 1..9, 0):
   F1       Help & Shortcuts
-  F2       User Menu (Rename, Multi-Rename, Search, Compare, CRC-32, Pack .lha, FTP)
-  F3       Lister (Syntax Highlighted Text & HEX viewer, '/' search, 'H' toggle)
-  F4       Built-in Text Editor (Shift+F4 New File, F2 Save, Esc Exit)
-  F5       Copy to opposite panel (supports FTP <-> local)
-  F6       Move (Shift+F6 Rename)
-  F7       Make Directory
-  F8/Del   Delete
-  F9       Pull-down Menu (Sort, Filter, ncdu, FTP, Compare, Info, QuickView)
+  F2       User Menu (Assign, Startup-Sequence, Save Setup, Pack .lha, FTP)
+  F3       Lister (Text/HEX, .info/.mod/ILBM preview, W wrap, G goto, / search)
+  F4       Editor (Shift+F4 New File, F2 Save, F7 Find, Ctrl+G Goto, .info edit)
+  F5       Copy (supports LHA VFS & FTP <-> local, asks before overwrite)
+  F6       Move (Shift+F6 Rename, asks before overwrite)
+  F7 / F8  Make Directory / Delete (Del)
+  F9       Pull-down Menu (Alt+F9 Unpack .lha/.lzx)
   F10      Quit
 
-  Tab         Switch Panel
-  Enter       Open dir / Extract .lha/.lzx / View / Run executable
-  BkSpace     Parent dir / Volumes list
-  Space       Select + Calculate dir size
-  Ctrl+Space  Disk usage analysis (ncdu % mode)
-  Ctrl+K      Connect to FTP server (or 'cd ftp://user:pass@host/path')
-  + / -    Select / Deselect by wildcard mask
-  *        Invert selection
-  Ctrl+D   Hotlist & Volumes
-  Ctrl+I   Info Panel
-  Ctrl+Q   QuickView Panel
-  Ctrl+U   Swap Panels
-  Ctrl+O   AmigaShell (NewShell)
-  Ctrl+R   Rescan Panels
-  Ctrl+F   Search Files & Content
+Navigation & Shortcuts:
+  Tab / BkSpace   Switch Panel / Parent Dir or Volumes list
+  Enter           Open dir / Browse .lha / View / Run program or S-script
+  Space / Ctrl+T  Select item & move down
+  Ctrl+ + / - / * Select / Deselect by mask / Invert selection
+  Ctrl+S or /     Quick search jump in panel
+  Alt+F1 / Alt+F2 Drive & Volume selector (or click panel path bar)
+  Alt+. / Alt+T   Hide/show .info files / Brief 2-column mode
+  Alt+I / Alt+O   Target = Source / Open dir in opposite panel
+  Alt+Enter       Insert filename to command line (Ctrl+P / Ctrl+N history)
+  RAmiga+X        Protection attributes (HSPARWED)
+  Ctrl+Space      Disk usage analysis (ncdu % mode)
+  Ctrl+D / Ctrl+K Hotlist (ENVARC:mcx.hotlist) / FTP Server
+  Ctrl+Q / Ctrl+I QuickView / Info Panel
+  Ctrl+U / Ctrl+O Swap Panels / AmigaShell
