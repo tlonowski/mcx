@@ -245,6 +245,7 @@ struct AppSettings {
     bool showHiddenFiles = false;
     bool showInspector = false;
     float fontScale = 1.0f;
+    bool useAmigaFont = true;
     std::string language = "pl";
 };
 

@@ -1,4 +1,5 @@
 #include "AntigravityTheme.hpp"
+#include "AmigaFontTTF.hpp"
 #include "../Platform/MacBridge.hpp"
 
 #include <filesystem>
@@ -144,6 +145,31 @@ ThemeFonts applyAntigravityTheme(float /*dpiScale*/) {
     if (!fonts.ui) fonts.ui = io.Fonts->AddFontDefault();
     if (!fonts.uiBold) fonts.uiBold = fonts.ui;
     if (!fonts.mono) fonts.mono = fonts.ui;
+
+    // Embedded crisp Amiga 8x12 pixel font + merged Polish diacritics & macOS symbols
+    static const ImWchar asciiRanges[] = { 0x0020, 0x007E, 0 };
+    static const ImWchar polishExtRanges[] = { 0x00A0, 0x017F, 0 };
+    ImFontConfig amigaCfg;
+    amigaCfg.FontDataOwnedByAtlas = false;
+    amigaCfg.OversampleH = 1;
+    amigaCfg.OversampleV = 1;
+    amigaCfg.PixelSnapH = true;
+    fonts.amiga = io.Fonts->AddFontFromMemoryTTF(
+        const_cast<uint8_t*>(kAmigaFontTTF),
+        static_cast<int>(sizeof(kAmigaFontTTF)),
+        12.0f, &amigaCfg, asciiRanges);
+    if (fonts.amiga) {
+        if (std::filesystem::exists(mainFontPath)) {
+            ImFontConfig mergeCfg;
+            mergeCfg.MergeMode = true;
+            io.Fonts->AddFontFromFileTTF(mainFontPath, 12.0f, &mergeCfg, polishExtRanges);
+        }
+        if (std::filesystem::exists(sfmonoPath)) {
+            ImFontConfig mergeCfg;
+            mergeCfg.MergeMode = true;
+            io.Fonts->AddFontFromFileTTF(sfmonoPath, 12.0f, &mergeCfg, symbolRanges);
+        }
+    }
 
     return fonts;
 }

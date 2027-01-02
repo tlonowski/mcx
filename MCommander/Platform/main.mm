@@ -100,7 +100,15 @@
   ImGui::CreateContext();
   ImGuiIO &io = ImGui::GetIO();
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-  io.IniFilename = nullptr; // Do not clutter disk with imgui.ini
+  static std::string iniPath = []() {
+    NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@".config/mcx"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    return std::string([[dir stringByAppendingPathComponent:@"layout.ini"] UTF8String]);
+  }();
+  io.IniFilename = iniPath.c_str();
 
   mc::ui::ThemeFonts fonts = mc::ui::applyAntigravityTheme();
 

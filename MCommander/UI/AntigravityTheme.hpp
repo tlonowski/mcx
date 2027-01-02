@@ -61,6 +61,7 @@ struct ThemeFonts {
     ImFont* ui     = nullptr;
     ImFont* uiBold = nullptr;
     ImFont* mono   = nullptr;
+    ImFont* amiga  = nullptr;
 };
 
 ThemeFonts applyAntigravityTheme(float dpiScale = 1.0f);

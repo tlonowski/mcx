@@ -166,6 +166,7 @@ public:
     bool showInspector = false;
     float splitRatio = 0.5f;
     float fontScale = 1.0f;
+    bool useAmigaFont = true;
     bool subshellFullScreen = false; // Ctrl+O Midnight Commander subshell
     PtyTerminal ptyTerminal;
     bool infoPanelActive = false;    // Ctrl+X I Midnight Commander Info panel

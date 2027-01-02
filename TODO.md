@@ -46,3 +46,10 @@ Sugestie dalszego rozwoju na podstawie dotychczasowych prac nad **mcx** (`v1.0.0
 - [x] **VFS i Hotlist**:
   - Dodawanie bieżącego katalogu do Hotlisty (`Ctrl+D`) jednym kliknięciem/skrótem + edycja wpisów.
   - Przeglądanie `.tar` / `.tar.gz` w VFS obok `.zip` / `.7z`.
+
+## 6. Funkcje z oryginalnego MC do rozważenia (macOS)
+- [ ] **Rozszerzony VFS (`extfs`)** — przeglądanie i wypakowywanie z obrazów `.iso`, paczek `.deb`/`.rpm` oraz obsługa `patchfs` / `gitfs`.
+- [ ] **Zaawansowany edytor (`mcedit`)** — zaznaczanie bloków kolumnowych (`F3`), wielopoziomowe cofanie zmian (`Ctrl+U` / `⌘Z` w buforze własnym), makra oraz formatowanie akapitu (`Alt+P`).
+- [ ] **Reguły otwierania plików (`~/.config/mcx/ext.json`)** — odpowiednik `mc.ext` pozwalający definiować akcje dla `Enter` i `F3` zależnie od rozszerzenia lub typu pliku.
+- [ ] **Skórki / motywy kolorystyczne** — możliwość przełączania palety (np. klasyczny niebieski `MC`, `Monokai`, `Solarized`, `Nord`) obok obecnej palety domyślnej.
+- [ ] **Interaktywne uwierzytelnianie zdalne (`SFTP`/`SSH`/`SMB`)** — okienko podania hasła lub frazy klucza SSH (`askpass`), gdy host nie ma wgranego klucza publicznego.

@@ -176,6 +176,17 @@ CommanderUI::CommanderUI(CommanderEngine &engine, ThemeFonts fonts)
 void CommanderUI::render() {
   engine_.tick();
   ImGui::GetStyle().FontScaleMain = engine_.fontScale;
+
+  ThemeFonts savedFonts = fonts_;
+  bool pushedAmigaFont = false;
+  if (engine_.useAmigaFont && fonts_.amiga) {
+    fonts_.ui = fonts_.amiga;
+    fonts_.uiBold = fonts_.amiga;
+    fonts_.mono = fonts_.amiga;
+    ImGui::PushFont(fonts_.amiga);
+    pushedAmigaFont = true;
+  }
+
   handleGlobalShortcuts();
 
   if (engine_.requestCommandFocus) {
@@ -290,6 +301,10 @@ void CommanderUI::render() {
   renderToastAndProgress();
 
   ImGui::End();
+  if (pushedAmigaFont) {
+    ImGui::PopFont();
+  }
+  fonts_ = savedFonts;
 }
 
 void CommanderUI::handleGlobalShortcuts() {
@@ -963,6 +978,10 @@ void CommanderUI::renderTopToolbar() {
     if (ImGui::MenuItem(tr("menu.quick_view_opp"), "Ctrl+Q",
                         engine_.quickView.active))
       engine_.toggleQuickView();
+    if (ImGui::MenuItem("Czcionka Amiga (retro)", nullptr, engine_.useAmigaFont)) {
+      engine_.useAmigaFont = !engine_.useAmigaFont;
+      engine_.saveSettings();
+    }
     ImGui::Separator();
     if (ImGui::BeginMenu(tr("menu.language"))) {
       auto &loc = Localization::instance();
@@ -1286,7 +1305,8 @@ void CommanderUI::renderFilePane(PaneState &pane, float width, float height) {
     ImGuiTableFlags tFlags =
         ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
         ImGuiTableFlags_Sortable | ImGuiTableFlags_ScrollY |
-        ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
+        ImGuiTableFlags_ScrollX | ImGuiTableFlags_BordersInnerV |
+        ImGuiTableFlags_SizingFixedFit;
 
     ImVec4 panelBlue =
         isActive ? AntigravityColors::bgPanel : AntigravityColors::bgPanelDim;
@@ -1299,10 +1319,13 @@ void CommanderUI::renderFilePane(PaneState &pane, float width, float height) {
     if (ImGui::BeginTable("##TCFileTable", colCount, tFlags,
                           ImVec2(width, tableH))) {
       ImGui::TableSetupScrollFreeze(0, 1);
+      float defaultNameW = tab.briefMode
+                               ? std::max(140.0f, width - 70.0f)
+                               : std::max(160.0f, width - 362.0f);
       ImGui::TableSetupColumn(tr("col.name"),
-                              ImGuiTableColumnFlags_WidthStretch |
+                              ImGuiTableColumnFlags_WidthFixed |
                                   ImGuiTableColumnFlags_DefaultSort,
-                              0.0f, 0);
+                              defaultNameW, 0);
       ImGui::TableSetupColumn(tr("col.ext"), ImGuiTableColumnFlags_WidthFixed,
                               64.0f, 1);
       if (!tab.briefMode) {
@@ -1363,7 +1386,7 @@ void CommanderUI::renderFilePane(PaneState &pane, float width, float height) {
         }
       }
 
-      const float rowHeight = std::round(25.0f * engine_.fontScale);
+      const float rowHeight = std::round((engine_.useAmigaFont ? 19.0f : 25.0f) * engine_.fontScale);
       ImGuiListClipper clipper;
       clipper.Begin(static_cast<int>(tab.displayedItems.size()), rowHeight);
       while (clipper.Step()) {
@@ -1463,6 +1486,19 @@ void CommanderUI::renderFilePane(PaneState &pane, float width, float height) {
 
           drawRowPrefixIcon(item, iconPos);
 
+          if (!item.isParentEntry) {
+            float nameColAvailW = ImGui::GetColumnWidth(0);
+            float nameTextW = ImGui::CalcTextSize(displayLabel.c_str()).x;
+            if (nameTextW > nameColAvailW - 24.0f) {
+              ImVec2 cellMin = ImGui::GetItemRectMin();
+              ImVec2 cellMax = ImGui::GetItemRectMax();
+              cellMax.x = cellMin.x + nameColAvailW;
+              if (ImGui::IsMouseHoveringRect(cellMin, cellMax)) {
+                ImGui::SetTooltip("%s", item.name.c_str());
+              }
+            }
+          }
+
           // Draw crisp 1px Total Commander cursor rectangle around the active
           // cursor row
           if (isCursor && isActive) {
@@ -1550,6 +1586,11 @@ void CommanderUI::renderFilePane(PaneState &pane, float width, float height) {
                 dimIfInactive(isMarked ? AntigravityColors::markedGold
                                        : AntigravityColors::textSecondary),
                 "%s", item.fileExtension.c_str());
+            if (ImGui::CalcTextSize(item.fileExtension.c_str()).x >
+                    ImGui::GetColumnWidth(1) - 6.0f &&
+                ImGui::IsItemHovered()) {
+              ImGui::SetTooltip("%s", item.fileExtension.c_str());
+            }
           }
 
           if (!tab.briefMode) {
@@ -1600,6 +1641,31 @@ void CommanderUI::renderFilePane(PaneState &pane, float width, float height) {
               sizeStr = pctBuf;
             }
 
+            std::string fullSizeStr = sizeStr;
+            float maxSzW = std::max(8.0f, colW - 8.0f);
+            bool sizeShortened = false;
+            if (entryBytes >= 0 && ImGui::CalcTextSize(sizeStr.c_str()).x > maxSzW) {
+              static const char* const kUnits[] = {"B", "k", "M", "G", "T"};
+              double val = static_cast<double>(entryBytes);
+              int u = 0;
+              while (val >= 1024.0 && u < 4) {
+                val /= 1024.0;
+                ++u;
+              }
+              char compact[24];
+              if (u == 0) {
+                std::snprintf(compact, sizeof(compact), "%lldB",
+                              static_cast<long long>(entryBytes));
+              } else {
+                std::snprintf(compact, sizeof(compact), "%.1f%s", val, kUnits[u]);
+                if (ImGui::CalcTextSize(compact).x > maxSzW) {
+                  std::snprintf(compact, sizeof(compact), "%.0f%s", val, kUnits[u]);
+                }
+              }
+              sizeStr = compact;
+              sizeShortened = true;
+            }
+
             ImVec4 szCol = dimIfInactive(
                 isMarked ? AntigravityColors::markedGold
                          : (item.isNavigableDirectory() && !tab.diskUsageMode
@@ -1611,19 +1677,33 @@ void CommanderUI::renderFilePane(PaneState &pane, float width, float height) {
                                    6.0f);
             }
             ImGui::TextColored(szCol, "%s", sizeStr.c_str());
+            if ((sizeShortened || textW > maxSzW) && ImGui::IsItemHovered()) {
+              ImGui::SetTooltip("%s", fullSizeStr.c_str());
+            }
 
             // Column 3: Data
             ImGui::TableSetColumnIndex(3);
+            std::string dateStr = item.formattedDate();
             ImGui::TextColored(
                 dimIfInactive(isMarked ? AntigravityColors::markedGold
                                        : AntigravityColors::textMuted),
-                "%s", item.formattedDate().c_str());
+                "%s", dateStr.c_str());
+            if (ImGui::CalcTextSize(dateStr.c_str()).x >
+                    ImGui::GetColumnWidth(3) - 6.0f &&
+                ImGui::IsItemHovered()) {
+              ImGui::SetTooltip("%s", dateStr.c_str());
+            }
 
             // Column 4: Atryb.
             ImGui::TableSetColumnIndex(4);
             if (!item.isParentEntry) {
               ImGui::TextColored(dimIfInactive(AntigravityColors::textMuted),
                                  "%s", item.posixPermissions.c_str());
+              if (ImGui::CalcTextSize(item.posixPermissions.c_str()).x >
+                      ImGui::GetColumnWidth(4) - 6.0f &&
+                  ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s", item.posixPermissions.c_str());
+              }
             }
           }
           if (fonts_.mono)

@@ -304,6 +304,7 @@ AppSettings loadAppSettings() {
         float sc = fs.floatValue;
         if (sc >= 0.7f && sc <= 1.7f) s.fontScale = sc;
     }
+    if (NSNumber* af = dict[@"useAmigaFont"]) s.useAmigaFont = af.boolValue;
     if (NSString* lang = dict[@"language"]) {
         if ([lang isKindOfClass:[NSString class]] && lang.length > 0) {
             s.language = std::string([lang UTF8String]);
@@ -322,6 +323,7 @@ void saveAppSettings(const AppSettings& settings) {
         @"showHiddenFiles": @(settings.showHiddenFiles),
         @"showInspector": @(settings.showInspector),
         @"fontScale": @(settings.fontScale),
+        @"useAmigaFont": @(settings.useAmigaFont),
         @"language": lang
     };
     NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];

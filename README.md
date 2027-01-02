@@ -1,6 +1,6 @@
 # mcx
 
-**mcx** (`v1.0.0.21`) to szybki, dwupanelowy menedżer plików dla macOS napisany w **C++20** z akcelerowanym przez **Metal** interfejsem **Dear ImGui**, łączący klasyczny układ **Total Commandera** i **Midnight Commandera** z paletą **Monokai**.
+**mcx** (`v1.0.0.29`) to szybki, dwupanelowy menedżer plików dla macOS napisany w **C++20** z akcelerowanym przez **Metal** interfejsem **Dear ImGui**, łączący klasyczny układ **Total Commandera** i **Midnight Commandera** z paletą **Monokai**.
 
 ## Download / Pobierz
 
@@ -28,7 +28,7 @@ To get started, download the DMG, open it and copy the app to Applications. See 
 
 ## Główne funkcje
 
-- **Dwa panele plików z kartami** (`⌘T`, `⌘W`, `Ctrl+Tab`), przeciąganym podziałem, Drag & Drop z Findera i między panelami oraz zapamiętywaniem stanu (karty, sortowanie, skala czcionki `Shift+`/`Shift-`).
+- **Dwa panele plików z kartami** (`⌘T`, `⌘W`, `Ctrl+Tab`), przeciąganym podziałem, Drag & Drop z Findera i między panelami, trwałym zapisem szerokości kolumn (`~/.config/mcx/layout.ini`), automatycznym skracaniem rozmiaru (`k`/`M`/`G`/`T`) przy zwężaniu kolumny, podpowiedziami przy najechaniu na przycięte pola oraz przełączaną czcionką (`mcxAmiga` `8×12` / `JetBrains Mono`, skala `Shift+`/`Shift-`).
 - **Natywna wydajność C++20 / macOS**: płynne kopiowanie dużych plików przez `<copyfile.h>` (`COPYFILE_PROGRESS`), opcja transferu w tle, **kolejka transferów (`F2`)**, pytania o nadpisanie przy konfliktach (również przy `Rename`) i szybkie zliczanie rozmiarów katalogów (`Ctrl+Space` — widok `ncdu`).
 - **Zdalne połączenia w panelu (`⌘K`)**: `sh://` / `ssh://` / `sftp://` (z użyciem kluczy `~/.ssh`), `ftp://`, `tftp://` oraz `smb://`.
 - **Archiwa i obrazy w VFS**:

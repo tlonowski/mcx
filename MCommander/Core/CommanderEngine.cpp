@@ -50,6 +50,7 @@ CommanderEngine::CommanderEngine()
     activeSide = saved.activeSide;
     splitRatio = saved.splitRatio;
     fontScale = saved.fontScale;
+    useAmigaFont = saved.useAmigaFont;
     showHiddenFiles = saved.showHiddenFiles;
     showInspector = saved.showInspector;
 
@@ -136,6 +137,7 @@ void CommanderEngine::saveSettings() const {
     s.showHiddenFiles = showHiddenFiles;
     s.showInspector = showInspector;
     s.fontScale = fontScale;
+    s.useAmigaFont = useAmigaFont;
     s.language = Localization::instance().currentLanguage();
     platform::saveAppSettings(s);
 }
