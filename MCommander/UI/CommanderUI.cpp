@@ -301,6 +301,10 @@ void CommanderUI::handleGlobalShortcuts() {
 
   if (engine_.dialog.kind != DialogKind::None) {
     if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+      if (engine_.dialog.kind == DialogKind::Editor && engine_.dialog.editorDirty) {
+        engine_.dialog.editorConfirmDiscard = true;
+        return;
+      }
       if (engine_.dialog.kind == DialogKind::SearchFiles) {
         engine_.stopSearch();
       }
@@ -3262,6 +3266,8 @@ void CommanderUI::renderDialogs() {
           ImGui::SetScrollY(static_cast<float>(d.viewerScrollToLine) * lineH);
           d.viewerScrollToLine = -1;
         }
+        if (ImGui::IsKeyPressed(ImGuiKey_Home)) ImGui::SetScrollY(0.0f);
+        if (ImGui::IsKeyPressed(ImGuiKey_End)) ImGui::SetScrollY(ImGui::GetScrollMaxY());
         if (d.viewerWrap && !d.viewerHexMode) ImGui::PushTextWrapPos(0.0f);
         if (d.viewerHexMode) {
           ImGui::TextUnformatted(content.c_str());
@@ -3303,8 +3309,36 @@ void CommanderUI::renderDialogs() {
       if (boxButton(tr("editor.syntax_preview"), d.editorPreviewHighlight))
         d.editorPreviewHighlight = !d.editorPreviewHighlight;
       ImGui::SameLine();
-      if (boxButton("Zamknij (Esc)"))
-        d.kind = DialogKind::None;
+      if (boxButton("Zamknij (Esc)")) {
+        if (d.editorDirty) d.editorConfirmDiscard = true;
+        else d.kind = DialogKind::None;
+      }
+
+      if (d.editorConfirmDiscard) {
+        ImGui::OpenPopup("##EditorDiscardConfirm");
+        d.editorConfirmDiscard = false;
+      }
+      if (ImGui::BeginPopupModal("##EditorDiscardConfirm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextColored(AntigravityColors::warningAmber, "Plik ma niezapisane zmiany:");
+        ImGui::TextUnformatted(d.targetItem.name.c_str());
+        ImGui::Spacing();
+        if (boxButton("Zapisz i zamknij", true)) {
+          engine_.saveEditor();
+          d.kind = DialogKind::None;
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (boxButton("Odrzuć zmiany")) {
+          d.editorDirty = false;
+          d.kind = DialogKind::None;
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (boxButton("Anuluj")) {
+          ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+      }
 
       static std::string saveAsName;
       if (ImGui::BeginPopup("##EditorSaveAs")) {
@@ -3419,6 +3453,7 @@ void CommanderUI::renderDialogs() {
       ImGui::Text("  F9 / Alt+F9   - Otwórz górne menu / Rozpakuj archiwum "
                   "(.7z, .zip, .tar.gz)");
       ImGui::Text("  F10           - Zakończ program");
+      ImGui::Text("  Esc + 1..9, 0 - Emulacja F1..F10 na klawiaturze bez klawiszy F");
       ImGui::Spacing();
       ImGui::TextColored(AntigravityColors::accent,
                          "SKRÓTY MIDNIGHT COMMANDER (MC):");
@@ -3428,21 +3463,25 @@ void CommanderUI::renderDialogs() {
                   "właściciel, symlink, chmod)");
       ImGui::Text(
           "  Ctrl+Q        - Szybki podgląd pliku w drugim oknie (Quick View)");
+      ImGui::Text("  Ctrl+X S/L/C  - Symlink / Hardlink / chmod");
+      ImGui::Text("  Ctrl+X P / T  - Wstaw ścieżkę panelu / zaznaczone nazwy "
+                  "do wiersza poleceń");
+      ImGui::Text("  Ctrl+X D / ⌥I - Porównaj katalogi / Target = Source");
       ImGui::Text(
           "  Alt+O         - Otwórz podświetlony katalog w drugim panelu");
       ImGui::Text("  Alt+.         - Pokaż / ukryj pliki zaczynające się od "
                   "kropki (dotfiles)");
       ImGui::Text(
           "  Alt+T         - Przełącz tryb listy: Pełny (5 kolumn) / Krótki");
+      ImGui::Text("  Alt+P/N/H     - Historia wiersza poleceń | Alt+Tab = Dopełnianie");
       ImGui::Text("  Alt+Enter     - Wstaw nazwę pliku spod kursora do wiersza "
                   "poleceń");
       ImGui::Spacing();
       ImGui::TextColored(AntigravityColors::accent,
                          "ZAZNACZANIE I NAWIGACJA (TC / MC):");
-      ImGui::Text("  Insert / Spacja - Zaznacz/odznacz pozycję pod kursorem "
-                  "(Spacja liczy rozmiar kat.)");
-      ImGui::Text("  + / - / *       - Zaznacz grupę maską / Odznacz grupę / "
-                  "Odwróć zaznaczenie");
+      ImGui::Text("  Insert/Ctrl+T - Zaznacz pozycję i przejdź wiersz niżej");
+      ImGui::Text("  Ctrl+ + / - / * - Zaznacz maską / Odznacz / Odwróć (bez numpada)");
+      ImGui::Text("  Alt+G / Alt+J   - Skok na początek / koniec listy w panelu");
       ImGui::Text("  Ctrl+D / ⌘D     - Podręczna lista ulubionych katalogów "
                   "(Directory Hotlist)");
       ImGui::Text("  Ctrl+U / ⌘U     - Zamień miejscami lewy i prawy panel");

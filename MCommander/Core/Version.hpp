@@ -2,5 +2,5 @@
 
 #define MCX_APP_NAME     "mcx"
 #define MCX_VERSION      "1.0.0"
-#define MCX_BUILD        "21"
+#define MCX_BUILD        "22"
 #define MCX_FULL_VERSION MCX_VERSION "." MCX_BUILD

@@ -120,6 +120,7 @@ struct DialogState {
     bool editorShowLineNumbers = false;
     bool editorDirty = false;
     bool editorPreviewHighlight = false;
+    bool editorConfirmDiscard = false;
 
     // Editable User Menu (F2)
     std::vector<UserMenuItem> userMenuItems;
