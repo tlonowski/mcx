@@ -2,6 +2,30 @@
 
 **mcx** (`v1.0.0.21`) to szybki, dwupanelowy menedżer plików dla macOS napisany w **C++20** z akcelerowanym przez **Metal** interfejsem **Dear ImGui**, łączący klasyczny układ **Total Commandera** i **Midnight Commandera** z paletą **Monokai**.
 
+## Download / Pobierz
+
+**[⬇ Download the latest macOS DMG / Pobierz DMG](https://github.com/tlonowski/mcx/releases/latest)** · [All releases](https://github.com/tlonowski/mcx/releases) · [Report an issue](https://github.com/tlonowski/mcx/issues/new)
+
+> This README describes the current source tree. The downloadable release may be older than the source version shown above; check the version in Releases before downloading.
+>
+> Ten README opisuje aktualny kod źródłowy. Wersja gotowego DMG może być starsza od wersji podanej powyżej.
+
+## English overview
+
+**mcx** is a native dual-pane file manager for macOS, built in C++20 with a Metal-accelerated Dear ImGui interface. It combines the familiar Total Commander and Midnight Commander workflow with a Monokai theme.
+
+- Tabbed dual panels with drag-and-drop, background copying and transfer queue.
+- Remote connections via SSH/SFTP, FTP, TFTP and SMB.
+- Virtual filesystem for ZIP, 7z, TAR, LHA and Amiga ADF/ADZ archives; packing and extraction.
+- Interactive zsh terminal, text/hex/image viewer, syntax-highlighted editor and Quick View.
+- File search, multi-rename, folder comparison, checksums and Polish/English/German localization.
+
+To get started, download the DMG, open it and copy the app to Applications. See the release notes for the available build. The current Xcode project specifies a macOS deployment target of 26.6.2; compatibility with older systems is not established by this README.
+
+**Related projects:** [MCX Amiga](https://github.com/tlonowski/mcx-amiga) ([bootable ADF](https://github.com/tlonowski/mcx-amiga/releases/latest/download/mcx_amiga.adf)) · [Ami the Emu](https://github.com/tlonowski/amiga-emu).
+
+---
+
 ## Główne funkcje
 
 - **Dwa panele plików z kartami** (`⌘T`, `⌘W`, `Ctrl+Tab`), przeciąganym podziałem, Drag & Drop z Findera i między panelami oraz zapamiętywaniem stanu (karty, sortowanie, skala czcionki `Shift+`/`Shift-`).
